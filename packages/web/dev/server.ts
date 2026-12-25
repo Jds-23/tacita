@@ -13,7 +13,7 @@ const HEADERS = {
   "x-fixture": "true",
 };
 
-type Outage = "relayer" | "indexer";
+type Outage = "relayer" | "submit" | "indexer";
 
 const world = new World();
 const outages = new Set<Outage>();
@@ -62,6 +62,7 @@ async function route(request: Request): Promise<Response> {
     const { operation, asset } = (await request.json()) as { operation: unknown; asset?: unknown };
     return quote(operation, asset);
   }
+  if (url.pathname === "/v1/submit" && outages.has("submit")) throw new Refused("simulation_failed");
   if (url.pathname === "/v1/submit") return json({ transaction: world.submit((await request.json()) as SpendCall) });
   if (url.pathname === "/v1/events") return events(url);
   if (url.pathname === "/v1/status") {

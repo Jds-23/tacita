@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { type Plugin, defineConfig } from "vite";
 import deployment from "../../deployments/testnet.json" with { type: "json" };
-import { PRODUCT_NAME } from "./src/product";
+import testRun from "../../handoff/testnet-real-results.json" with { type: "json" };
+import { PRODUCT_NAME } from "./src/product.ts";
 
 const TESTNET_PASSPHRASE = "Test SDF Network ; September 2015";
 const LOCAL_RELAYER = "http://127.0.0.1:8702";
@@ -14,6 +15,12 @@ const THEME_SCRIPT = `document.documentElement.dataset.theme=localStorage.getIte
 const repository = fileURLToPath(new URL("../..", import.meta.url));
 const relayerUrl = process.env.WEB_RELAYER_URL ?? LOCAL_RELAYER;
 const indexerUrl = process.env.WEB_INDEXER_URL ?? LOCAL_INDEXER;
+
+function testRunTransaction(step: string): string {
+  const hash = testRun.find((entry) => entry.step === step)?.measured?.hash;
+  if (!hash) throw new Error(`the recorded test run has no ${step}`);
+  return hash;
+}
 
 function contentPolicy(): string {
   const scriptHash = createHash("sha256").update(THEME_SCRIPT).digest("base64");
@@ -58,6 +65,10 @@ export default defineConfig(({ command, mode }) => {
     plugins: [react(), page(isBuild)],
     define: {
       __FIXTURE__: JSON.stringify(!isBuild && mode === FIXTURE_MODE),
+      __TEST_RUN__: JSON.stringify({
+        swap: testRunTransaction("swap"),
+        tampered: testRunTransaction("submitted swap with a substituted bought note"),
+      }),
       __RELAYER_URL__: JSON.stringify(relayerUrl),
       __INDEXER_URL__: JSON.stringify(indexerUrl),
     },

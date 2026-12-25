@@ -8,3 +8,4 @@ packages/prover-web/dist/
 node_modules/
 .services/
 packages/web/src/wasm/
+packages/web/dist/

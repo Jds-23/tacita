@@ -34,5 +34,10 @@ export function assetById(id: number): Asset {
   return asset;
 }
 
+export const testRunLinks = {
+  swap: `${EXPLORER_URL}/tx/${__TEST_RUN__.swap}`,
+  tampered: `${EXPLORER_URL}/tx/${__TEST_RUN__.tampered}`,
+} as const;
+
 export const explorerLink = (kind: "tx" | "contract" | "account", id: string): string | undefined =>
   isFixture ? undefined : `${EXPLORER_URL}/${kind}/${id}`;

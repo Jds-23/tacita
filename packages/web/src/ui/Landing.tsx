@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { testRunLinks } from "../config";
 import type { Disclosure } from "../disclosure";
 import { messageOf } from "../errors";
 import type { Session } from "../session";
@@ -70,6 +71,15 @@ export function Landing({ session }: { session: Session }) {
             <p>{text}</p>
           </div>
         ))}
+      </section>
+      <section className="evidence" aria-label="Transactions from our own test run">
+        <span className="field-label">From our own test run on testnet:</span>
+        <a href={testRunLinks.swap} target="_blank" rel="noreferrer noopener">
+          A private swap
+        </a>
+        <a href={testRunLinks.tampered} target="_blank" rel="noreferrer noopener">
+          The same proof with its output redirected, refused by the pool
+        </a>
       </section>
     </>
   );

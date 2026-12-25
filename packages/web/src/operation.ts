@@ -1,14 +1,15 @@
 import type { Transaction } from "@stellar/stellar-sdk";
 import { signWithAccount } from "./chain/account";
 import { type QuoteRequest, fetchTerms, isExpiryUsable, submitSpend } from "./chain/relayer";
-import { type PriceQuote, buildDeposit, publicBalance, quoteSwap, sendSigned, swapRoute, waitForTransaction } from "./chain/stellar";
+import { type PriceQuote, buildDeposit, hasFailed, pause, publicBalance, quoteSwap, sendSigned, swapRoute } from "./chain/stellar";
 import { assetById } from "./config";
-import { NotLanded, OutcomeUnknown, Refused } from "./errors";
+import { NotLanded, messageOf } from "./errors";
 import type { Session } from "./session";
 import type { Terms } from "./wasm/client_wasm.js";
-import type { ProvingStage, SpendRequest } from "./wallet/protocol";
+import type { Proved, ProvingStage, PublicEvent, Snapshot, SpendRequest } from "./wallet/protocol";
 
-const ATTEMPTS = 3;
+const WATCH_MILLISECONDS = 2_000;
+const MAXIMUM_LOOKS = 5_000;
 const DEPOSIT_EXPIRY_LEDGERS = 60;
 const BASIS_POINTS = 10_000n;
 
@@ -24,6 +25,7 @@ export interface DepositPlan {
   readonly transaction: Transaction;
   readonly networkFee: bigint;
   readonly counter: number;
+  readonly inner: string;
   readonly expiryLedger: number;
 }
 
@@ -39,18 +41,17 @@ export interface SpendPlan {
 }
 
 export type Plan = DepositPlan | SpendPlan;
-export type Step = ProvingStage | "sign" | "submit" | "confirm" | "sync";
-export type Report = (step: Step, milliseconds?: number) => void;
+export type Step = ProvingStage | "sign" | "submit" | "confirm";
+export type Report = (step: Step) => void;
 
 export interface Receipt {
   readonly transaction: string;
   readonly ledger: number;
-  readonly proofBytes: number | undefined;
-  readonly provingMilliseconds: number | undefined;
+  readonly proof: { readonly bytes: number; readonly milliseconds: number } | undefined;
 }
 
 export const stepsOf = (plan: Plan): readonly Step[] =>
-  plan.kind === "deposit" ? ["sign", "submit", "confirm", "sync"] : ["build", "prove", "check", "submit", "confirm", "sync"];
+  plan.kind === "deposit" ? ["sign", "submit", "confirm"] : ["build", "prove", "check", "submit", "confirm"];
 
 const quoteRequest = (request: SpendRequest): QuoteRequest =>
   request.kind === "transfer" || request.kind === "merge"
@@ -69,7 +70,7 @@ async function planDeposit(session: Session, intent: DepositPlan["intent"]): Pro
   if (balance < intent.units) throw new Error("The connected Stellar account does not hold this amount.");
   const { counter, call } = await session.worker.call("prepareDeposit", intent.asset, intent.units.toString());
   const { transaction, networkFee } = await buildDeposit(intent.account, call);
-  return { kind: "deposit", intent, transaction, networkFee, counter, expiryLedger: ledger + DEPOSIT_EXPIRY_LEDGERS };
+  return { kind: "deposit", intent, transaction, networkFee, counter, inner: call.inner, expiryLedger: ledger + DEPOSIT_EXPIRY_LEDGERS };
 }
 
 async function checkRecipient(recipient: string, asset: number): Promise<void> {
@@ -123,18 +124,25 @@ async function planSpend(session: Session, intent: SpendPlan["intent"]): Promise
 export const planOperation = (session: Session, intent: Intent): Promise<Plan> =>
   intent.kind === "deposit" ? planDeposit(session, intent) : planSpend(session, intent);
 
-async function settle(session: Session, hash: string, expiryLedger: number, report: Report): Promise<number> {
-  report("confirm");
-  const ledger = await waitForTransaction(hash, expiryLedger);
-  report("sync");
-  await session.sync().catch(() => undefined);
-  if (!isRecorded(session, hash)) await session.sync().catch(() => undefined);
-  return ledger;
+type Landed = (event: PublicEvent) => boolean;
+
+function findEvent(snapshot: Snapshot, hasLanded: Landed): PublicEvent | undefined {
+  return snapshot.events.findLast(hasLanded);
 }
 
-function isRecorded(session: Session, hash: string): boolean {
-  const state = session.state();
-  return state.phase === "open" && state.snapshot.history.some(({ transaction }) => transaction === hash);
+async function watch(session: Session, hasLanded: Landed, expiryLedger: number, onIdle?: () => Promise<void>): Promise<PublicEvent> {
+  for (let look = 0; look < MAXIMUM_LOOKS; look += 1) {
+    const snapshot = await session.sync().catch(() => undefined);
+    const event = snapshot && findEvent(snapshot, hasLanded);
+    if (event) return event;
+    if (snapshot && snapshot.ledger > expiryLedger) {
+      throw new NotLanded("The transaction expired before it reached the pool. Nothing was moved.");
+    }
+    if (session.state().phase !== "open") throw new Error("The wallet was locked. It keeps watching once you open it again.");
+    await onIdle?.();
+    await pause(WATCH_MILLISECONDS);
+  }
+  throw new Error("The pool could not be read for a long time. Your record shows the transaction once the connection is back.");
 }
 
 async function runDeposit(session: Session, plan: DepositPlan, report: Report): Promise<Receipt> {
@@ -142,28 +150,17 @@ async function runDeposit(session: Session, plan: DepositPlan, report: Report): 
   const signed = await signWithAccount(plan.transaction.toXDR(), plan.intent.account);
   report("submit");
   await session.worker.call("reserveDeposit", plan.counter, plan.expiryLedger);
-  const transaction = await sendSigned(plan.transaction, signed, plan.expiryLedger);
-  const ledger = await settle(session, transaction, plan.expiryLedger, report);
-  return { transaction, ledger, proofBytes: undefined, provingMilliseconds: undefined };
-}
-
-const isDefinite = (error: unknown): boolean => error instanceof NotLanded || error instanceof Refused;
-
-async function deliver(session: Session, plan: SpendPlan, report: Report): Promise<Receipt> {
-  const { call, proofBytes, milliseconds } = await session.worker.prove((stage) => report(stage), plan.request, plan.terms);
-  const { nullifiers, expiry_ledger: expiryLedger } = call.spend;
-  report("submit", milliseconds.prove);
-  session.adopt(await session.worker.call("reserve", nullifiers, expiryLedger));
-  try {
-    const transaction = await submitSpend(call).catch((error: unknown) => {
-      throw isDefinite(error) ? error : new OutcomeUnknown(expiryLedger);
-    });
-    const ledger = await settle(session, transaction, expiryLedger, report);
-    return { transaction, ledger, proofBytes, provingMilliseconds: milliseconds.prove };
-  } catch (error) {
-    if (isDefinite(error)) session.adopt(await session.worker.call("release", nullifiers));
-    throw error;
-  }
+  const hash = await sendSigned(plan.transaction, signed);
+  report("confirm");
+  const event = await watch(
+    session,
+    (entry) => entry.operation === "deposit" && entry.inner === plan.inner,
+    plan.expiryLedger,
+    async () => {
+      if (await hasFailed(hash)) throw new NotLanded("The transaction failed on the network. Nothing was moved.");
+    },
+  );
+  return { transaction: event.transaction, ledger: event.ledger, proof: undefined };
 }
 
 async function freshTerms(session: Session, plan: SpendPlan): Promise<Terms> {
@@ -176,17 +173,47 @@ async function freshTerms(session: Session, plan: SpendPlan): Promise<Terms> {
   return terms;
 }
 
-async function runSpend(session: Session, plan: SpendPlan, report: Report): Promise<Receipt> {
-  for (let attempt = 1; ; attempt += 1) {
-    report("build");
-    const terms = await freshTerms(session, plan);
-    try {
-      return await deliver(session, { ...plan, terms }, report);
-    } catch (error) {
-      const canRetry = error instanceof Refused && error.code === "duplicate_commitment" && attempt < ATTEMPTS;
-      if (!canRetry) throw error;
-    }
+export class Waiting extends Error {
+  constructor(
+    readonly proved: Proved,
+    cause: unknown,
+  ) {
+    super(messageOf(cause), { cause });
   }
+
+  get expiryLedger(): number {
+    return this.proved.call.spend.expiry_ledger;
+  }
+}
+
+export async function watchSpend(session: Session, { call, proofBytes, milliseconds }: Proved): Promise<Receipt> {
+  const { nullifiers, commitments, expiry_ledger: expiryLedger } = call.spend;
+  const spends = (event: PublicEvent): boolean =>
+    event.operation !== "deposit" && event.nullifiers.some((nullifier) => nullifiers.includes(nullifier));
+  const event = await watch(session, spends, expiryLedger);
+  const isOurs = event.operation !== "deposit" && commitments.every((commitment, position) => event.commitments[position] === commitment);
+  if (!isOurs) throw new NotLanded("These notes were spent by an earlier version of this transaction. Check your record before you try again.");
+  return { transaction: event.transaction, ledger: event.ledger, proof: { bytes: proofBytes, milliseconds: milliseconds.prove } };
+}
+
+export async function deliver(session: Session, proved: Proved, report: Report): Promise<Receipt> {
+  report("submit");
+  try {
+    await submitSpend(proved.call);
+  } catch (error) {
+    throw new Waiting(proved, error);
+  }
+  report("confirm");
+  return watchSpend(session, proved);
+}
+
+async function runSpend(session: Session, plan: SpendPlan, report: Report): Promise<Receipt> {
+  report("build");
+  const terms = await freshTerms(session, plan);
+  const proved = await session.worker.prove(report, plan.request, terms);
+  const { nullifiers, expiry_ledger: expiryLedger } = proved.call.spend;
+  session.adopt(await session.worker.call("reserve", nullifiers, expiryLedger));
+  return deliver(session, proved, report);
 }
 
 export const runOperation = (session: Session, plan: Plan, report: Report): Promise<Receipt> =>

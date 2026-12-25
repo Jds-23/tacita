@@ -1,6 +1,6 @@
 import { Account, Address, Contract, StrKey, type Transaction, TransactionBuilder, nativeToScVal, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { type Asset, assetById, contracts, endpoints, network } from "../config";
-import { NotLanded, OutcomeUnknown, Unreachable } from "../errors";
+import { NotLanded, Unreachable } from "../errors";
 import type { DepositCall, PoolEvent } from "../wasm/client_wasm.js";
 import { decodeEvent, toHex } from "./events";
 
@@ -10,8 +10,6 @@ const DEPOSIT_TIMEOUT_SECONDS = 180;
 const EVENTS_PER_PAGE = 1_000;
 const MAXIMUM_PAGES = 1_000;
 const LEDGER_SHIFT = 32n;
-const POLL_MILLISECONDS = 1_500;
-const MAXIMUM_POLLS = 100;
 const HOP_BYTES = 32;
 const REFERENCE_DIVISOR = 10n;
 
@@ -70,7 +68,7 @@ async function view(contract: string, name: string, ...values: xdr.ScVal[]): Pro
   return scValToNative(simulation.result.retval) as unknown;
 }
 
-export const latestLedger = async (): Promise<number> => (await reach(server.getLatestLedger())).sequence;
+export const latestLedger = async (): Promise<number> => (await reach(server._getLatestLedger())).sequence;
 
 export async function poolState(): Promise<PoolState> {
   const ledger = await latestLedger();
@@ -151,29 +149,19 @@ export async function buildDeposit(owner: string, call: DepositCall): Promise<Pr
   return { transaction, networkFee: BigInt(transaction.fee) };
 }
 
-export async function sendSigned(prepared: Transaction, signedXdr: string, expiryLedger: number): Promise<string> {
+export async function sendSigned(prepared: Transaction, signedXdr: string): Promise<string> {
   const signed = TransactionBuilder.fromXDR(signedXdr, network.passphrase) as Transaction;
   const hash = toHex(prepared.hash());
   if (toHex(signed.hash()) !== hash) throw new NotLanded("The wallet returned a different transaction. Nothing was sent.");
-  const answer = await reach(server.sendTransaction(signed)).catch(() => {
-    throw new OutcomeUnknown(expiryLedger, hash);
-  });
-  if (answer.status === "ERROR") throw new NotLanded("The network refused the signed transaction. Nothing was moved.");
-  if (answer.status === "TRY_AGAIN_LATER") throw new NotLanded("The network is busy. Nothing was sent, try again shortly.");
+  const answer = await server.sendTransaction(signed).catch(() => undefined);
+  if (answer?.status === "ERROR") throw new NotLanded("The network refused the signed transaction. Nothing was moved.");
+  if (answer?.status === "TRY_AGAIN_LATER") throw new NotLanded("The network is busy. Nothing was sent, try again shortly.");
   return hash;
 }
 
-export async function waitForTransaction(hash: string, expiryLedger: number): Promise<number> {
-  for (let poll = 0; poll < MAXIMUM_POLLS; poll += 1) {
-    const answer = await server._getTransaction(hash).catch(() => undefined);
-    if (answer?.status === rpc.Api.GetTransactionStatus.SUCCESS) return answer.ledger ?? answer.latestLedger;
-    if (answer?.status === rpc.Api.GetTransactionStatus.FAILED) {
-      throw new NotLanded("The transaction failed on the network. Your notes are unspent and free again.");
-    }
-    if (answer && answer.latestLedger > expiryLedger) throw new NotLanded("The transaction expired before it was included. Nothing was moved.");
-    await pause(POLL_MILLISECONDS);
-  }
-  throw new OutcomeUnknown(expiryLedger, hash);
+export async function hasFailed(hash: string): Promise<boolean> {
+  const answer = await server._getTransaction(hash).catch(() => undefined);
+  return answer?.status === rpc.Api.GetTransactionStatus.FAILED;
 }
 
 export const isStellarAddress = (text: string): boolean => StrKey.isValidEd25519PublicKey(text) || StrKey.isValidContract(text);

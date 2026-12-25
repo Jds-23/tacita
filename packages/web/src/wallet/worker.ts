@@ -46,6 +46,7 @@ function withoutEnvelopes(event: Batch["events"][number]): PublicEvent {
 
 function snapshot(): Snapshot {
   const { wallet, chain } = current();
+  const expiries = wallet.pending.notes.map(([, expiryLedger]) => expiryLedger);
   return {
     address: wallet.address,
     addressId: wallet.addressId,
@@ -55,6 +56,7 @@ function snapshot(): Snapshot {
     history: wallet.history(),
     events: (chain?.events ?? []).map(withoutEnvelopes),
     crowd: Object.fromEntries(assets.map(({ id }) => [id, wallet.anonymityUpperBound(id)])),
+    reservedUntil: expiries.length > 0 ? Math.max(...expiries) : undefined,
   };
 }
 
@@ -165,11 +167,6 @@ const handlers = (enter: (stage: ProvingStage) => void): WalletApi => ({
   },
   reserve: async (nullifiers, expiryLedger) => {
     current().wallet.reserveNotes(nullifiers, expiryLedger);
-    await savePending();
-    return snapshot();
-  },
-  release: async (nullifiers) => {
-    current().wallet.releaseNotes(nullifiers);
     await savePending();
     return snapshot();
   },

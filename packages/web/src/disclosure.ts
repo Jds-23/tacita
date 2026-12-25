@@ -15,6 +15,7 @@ export interface Disclosure {
 }
 
 const SHORT_LENGTH = 6;
+const LANDING = "The ledger it lands in";
 const PENDING = "Set when you review";
 
 export const shorten = (text: string, length = SHORT_LENGTH): string => `${text.slice(0, length)}…${text.slice(-length)}`;
@@ -33,7 +34,7 @@ function describeDeposit(intent: Extract<Intent, { kind: "deposit" }>, plan: Pla
     visible: [
       { label: "Your Stellar account", value: intent.account ? shorten(intent.account) : "The account you connect" },
       { label: "Asset and amount", value: amountLabel(intent.units, intent.asset) },
-      { label: "Time", value: "The ledger it lands in" },
+      { label: "Time", value: LANDING },
       ...(plan?.kind === "deposit" ? [{ label: "Highest network fee", value: `${formatUnits(plan.networkFee, assetById(1))} XLM` }] : []),
     ],
     hidden: [
@@ -49,7 +50,7 @@ function describeTransfer(intent: Extract<Intent, { kind: "transfer" }>, plan: P
     headline: "Outsiders see that someone sent something.",
     visible: [
       { label: "That a private transfer happened", value: "Not who made it" },
-      { label: "Time", value: "The ledger it lands in" },
+      { label: "Time", value: LANDING },
       { label: "Submitted by", value: plan?.kind === "spend" ? `Relayer ${shorten(plan.terms.relayer)}` : "The relayer's account" },
     ],
     hidden: [
@@ -69,7 +70,7 @@ function describeWithdrawal(intent: Extract<Intent, { kind: "withdraw" }>, plan:
       { label: "Recipient account", value: intent.recipient ? shorten(intent.recipient) : "The account you enter" },
       { label: "Asset and amount", value: amountLabel(intent.units, intent.asset) },
       { label: "Relayer fee", value: plan?.kind === "spend" ? describe(plan.terms.fee, intent.asset) : PENDING },
-      { label: "Time", value: "The ledger it lands in" },
+      { label: "Time", value: LANDING },
     ],
     hidden: [
       { label: "Who withdrew", value: "You" },
@@ -89,7 +90,7 @@ function describeSwap(intent: Extract<Intent, { kind: "swap" }>, plan: Plan | un
       { label: "Bought", value: spend?.price ? `About ${describe(spend.price.output, intent.assetOut)}` : assetById(intent.assetOut).code },
       ...(spend?.minimumOut ? [{ label: "Your minimum", value: describe(spend.minimumOut, intent.assetOut) }] : []),
       { label: "Relayer fee", value: spend ? describe(spend.terms.fee, intent.asset) : PENDING },
-      { label: "Time", value: "The ledger it lands in" },
+      { label: "Time", value: LANDING },
     ],
     hidden: [
       { label: "Who traded", value: "You" },
@@ -106,7 +107,7 @@ function describeMerge(plan: Extract<Plan, { kind: "spend" }>): Disclosure {
     headline: "Outsiders see one private transfer.",
     visible: [
       { label: "That a private transfer happened", value: "Not who made it" },
-      { label: "Time", value: "The ledger it lands in" },
+      { label: "Time", value: LANDING },
       { label: "Submitted by", value: `Relayer ${shorten(plan.terms.relayer)}` },
     ],
     hidden: [
@@ -130,6 +131,14 @@ export function disclose(intent: Intent, crowd: number, plan?: Plan): Disclosure
     case "swap":
       return describeSwap(intent, plan, crowd);
   }
+}
+
+export function settleDisclosure(disclosure: Disclosure, ledger: number, bought: string | undefined): Disclosure {
+  const settled = ({ label, value }: Fact): Fact => {
+    if (value === LANDING) return { label, value: `Ledger ${ledger}` };
+    return label === "Bought" && bought ? { label, value: bought } : { label, value };
+  };
+  return { ...disclosure, visible: disclosure.visible.map(settled) };
 }
 
 export const SERVICE_NOTICE = "The relayer, indexer and Stellar RPC server also see your network address and when you connect. The RPC server sees the amounts you ask prices for.";

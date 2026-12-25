@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+scripts/build-client-web web packages/web/src/wasm
+scripts/build-web-fixture
+cd packages/web
+bun install --frozen-lockfile
+bun run typecheck
+bun run build
+node check/run.mjs "$@"

@@ -50,18 +50,6 @@ export class Malformed extends Error {
 
 export class NotLanded extends Error {}
 
-export class OutcomeUnknown extends Error {
-  constructor(
-    readonly expiryLedger: number,
-    readonly transaction?: string,
-  ) {
-    super(
-      `The transaction was handed over, but its result is not known. It can still land until ledger ${expiryLedger}. ` +
-        "The notes stay reserved until then, so nothing can be spent twice.",
-    );
-  }
-}
-
 export const isRefusal = (value: unknown): value is Refusal => typeof value === "string" && Object.hasOwn(REFUSALS, value);
 
 export const messageOf = (error: unknown): string => {

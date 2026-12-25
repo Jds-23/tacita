@@ -20,24 +20,23 @@ interface EnvelopeProps {
   readonly disclosure: Disclosure;
   readonly seed?: string | undefined;
   readonly stamp?: ReactNode;
-  readonly level?: "h2" | "h3";
 }
 
-export function Envelope({ disclosure, seed, stamp, level: Heading = "h2" }: EnvelopeProps) {
+export function Envelope({ disclosure, seed, stamp }: EnvelopeProps) {
   return (
     <section className="envelope" aria-label="What is public and what stays hidden">
       <Tint {...(seed ? { seed } : {})} />
-      <Heading className="envelope-headline">{disclosure.headline}</Heading>
+      <h2 className="envelope-headline">{disclosure.headline}</h2>
       <div className="window">
-        <h4>
+        <h3>
           <EyeIcon /> Everyone can see
-        </h4>
+        </h3>
         <Facts facts={disclosure.visible} />
       </div>
       <div className="sealed">
-        <h4>
+        <h3>
           <SealIcon /> Stays hidden
-        </h4>
+        </h3>
         <Facts facts={disclosure.hidden} />
       </div>
       {stamp}

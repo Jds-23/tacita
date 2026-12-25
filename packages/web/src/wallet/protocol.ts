@@ -11,6 +11,7 @@ export interface Snapshot {
   readonly history: HistoryEntry[];
   readonly events: PublicEvent[];
   readonly crowd: Record<number, number>;
+  readonly reservedUntil: number | undefined;
 }
 
 export type SpendRequest =
@@ -48,7 +49,6 @@ export interface WalletApi {
   reserveDeposit(counter: number, expiryLedger: number): Promise<void>;
   prove(request: SpendRequest, terms: Terms): Promise<Proved>;
   reserve(nullifiers: string[], expiryLedger: number): Promise<Snapshot>;
-  release(nullifiers: string[]): Promise<Snapshot>;
 }
 
 export type Method = keyof WalletApi;
