@@ -90,7 +90,7 @@ impl Key {
 
     pub fn channel(&self, index: u8) -> Self {
         let mut seed = [0; 32];
-        hkdf::Hkdf::<sha2::Sha256>::new(Some(b"pqswap/relayer/channel/v1"), self.0.as_bytes())
+        hkdf::Hkdf::<sha2::Sha256>::new(Some(b"tacita/relayer/channel/v1"), self.0.as_bytes())
             .expand(&[index], &mut seed)
             .expect("short output");
         Self(SigningKey::from_bytes(&seed))
@@ -386,11 +386,11 @@ impl Site {
 
     pub async fn start_indexer(&self, database: &Path) -> Result<Service, String> {
         let environment = [
-            ("PQSWAP_DEPLOYMENT", self.deployment.display().to_string()),
-            ("PQSWAP_RPC_URL", self.rpc_url()),
-            ("PQSWAP_INDEXER_LISTEN", "127.0.0.1:0".to_owned()),
-            ("PQSWAP_INDEXER_DATABASE", database.display().to_string()),
-            ("PQSWAP_INDEXER_POLL_MS", "100".to_owned()),
+            ("TACITA_DEPLOYMENT", self.deployment.display().to_string()),
+            ("TACITA_RPC_URL", self.rpc_url()),
+            ("TACITA_INDEXER_LISTEN", "127.0.0.1:0".to_owned()),
+            ("TACITA_INDEXER_DATABASE", database.display().to_string()),
+            ("TACITA_INDEXER_POLL_MS", "100".to_owned()),
         ];
         Service::try_start(&binary("indexer"), &self.log_path("indexer"), &environment).await
     }

@@ -81,13 +81,13 @@ impl Setup {
 
     pub async fn try_start(&self, site: &Site) -> Result<Service, String> {
         let environment = [
-            ("PQSWAP_DEPLOYMENT", site.deployment.display().to_string()),
-            ("PQSWAP_RPC_URL", site.rpc_url()),
-            ("PQSWAP_RELAYER_LISTEN", "127.0.0.1:0".to_owned()),
-            ("PQSWAP_RELAYER_POLICY", self.policy_file.display().to_string()),
-            ("PQSWAP_RELAYER_SECRET_FILE", self.secret_file.display().to_string()),
-            ("PQSWAP_RELAYER_JOURNAL", self.journal_file.display().to_string()),
-            ("PQSWAP_RELAYER_SPONSOR_FILE", self.sponsor_file.display().to_string()),
+            ("TACITA_DEPLOYMENT", site.deployment.display().to_string()),
+            ("TACITA_RPC_URL", site.rpc_url()),
+            ("TACITA_RELAYER_LISTEN", "127.0.0.1:0".to_owned()),
+            ("TACITA_RELAYER_POLICY", self.policy_file.display().to_string()),
+            ("TACITA_RELAYER_SECRET_FILE", self.secret_file.display().to_string()),
+            ("TACITA_RELAYER_JOURNAL", self.journal_file.display().to_string()),
+            ("TACITA_RELAYER_SPONSOR_FILE", self.sponsor_file.display().to_string()),
         ];
         Service::try_start(&binary("relayer"), &site.log_path("relayer"), &environment).await
     }

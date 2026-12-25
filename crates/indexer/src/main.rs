@@ -206,12 +206,12 @@ fn setting(name: &str, default: &str) -> String {
 }
 
 async fn run() -> Result<(), Box<dyn Error>> {
-    let deployment = Deployment::load(&PathBuf::from(setting("PQSWAP_DEPLOYMENT", DEFAULT_DEPLOYMENT)))?;
-    let listen: SocketAddr = setting("PQSWAP_INDEXER_LISTEN", DEFAULT_LISTEN).parse()?;
-    let database = PathBuf::from(setting("PQSWAP_INDEXER_DATABASE", DEFAULT_DATABASE));
-    let period: u64 = setting("PQSWAP_INDEXER_POLL_MS", &DEFAULT_POLL_MILLISECONDS.to_string()).parse()?;
+    let deployment = Deployment::load(&PathBuf::from(setting("TACITA_DEPLOYMENT", DEFAULT_DEPLOYMENT)))?;
+    let listen: SocketAddr = setting("TACITA_INDEXER_LISTEN", DEFAULT_LISTEN).parse()?;
+    let database = PathBuf::from(setting("TACITA_INDEXER_DATABASE", DEFAULT_DATABASE));
+    let period: u64 = setting("TACITA_INDEXER_POLL_MS", &DEFAULT_POLL_MILLISECONDS.to_string()).parse()?;
     let context = deployment.context()?;
-    let replacement = std::env::var("PQSWAP_RPC_URL").ok();
+    let replacement = std::env::var("TACITA_RPC_URL").ok();
     let urls = deployment.rpc_servers(replacement.as_deref());
     let rpc = Rpc::new(SERVICE, &urls, &deployment.network_passphrase)?;
     rpc.pin().await?;
