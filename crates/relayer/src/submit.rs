@@ -400,7 +400,9 @@ fn accepted_simulation(
 }
 
 pub async fn answer(mut report: watch::Receiver<Report>) -> Outcome {
-    let settled = tokio::time::timeout(ANSWER_WINDOW, report.wait_for(|report| report.outcome.is_some())).await;
+    let settled = tokio::time::timeout(ANSWER_WINDOW, report.wait_for(|report| report.outcome.is_some()))
+        .await
+        .map(|settled| settled.map(|report| *report));
     if let Ok(Ok(settled)) = settled {
         return settled.outcome.unwrap_or(Err(ErrorCode::Unavailable));
     }
