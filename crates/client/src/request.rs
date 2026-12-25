@@ -12,7 +12,7 @@ use crate::envelope::{EnvelopeError, Memo, NotePlaintext, seal};
 use crate::history::encode_change_memo;
 use crate::keys::{DEPOSIT_GAP_LIMIT, OutputLabel, SpendKey};
 use crate::note::{asset_element, commit};
-use crate::random::{RandomnessUnavailable, random_blinding, random_position};
+use crate::random::{RandomnessUnavailable, random_blinding, random_gap_offset, random_position};
 use crate::secret::SecretDigest;
 use crate::select::{Candidate, Selection, select};
 use crate::tree::Path;
@@ -257,8 +257,9 @@ impl Wallet {
             return Err(RequestError::ZeroAmount);
         }
         let _ = asset_element(asset).ok_or(RequestError::InvalidAsset)?;
-        let first = self.next_deposit();
-        let counter = (first..first.saturating_add(DEPOSIT_GAP_LIMIT))
+        let start = random_gap_offset()?;
+        let counter = (0..DEPOSIT_GAP_LIMIT)
+            .filter_map(|step| self.next_deposit().checked_add((start + step) % DEPOSIT_GAP_LIMIT))
             .find(|counter| self.pending().deposits.iter().all(|(pending, _)| pending != counter))
             .ok_or(RequestError::TooManyPendingDeposits)?;
         let blinding = self.viewing().deposit_blinding(counter);

@@ -5,6 +5,7 @@ use rand_core::{TryCryptoRng, TryRng};
 use spec::note::WIDE_DIGEST_BYTES;
 use zeroize::Zeroizing;
 
+use crate::keys::DEPOSIT_GAP_LIMIT;
 use crate::secret::SecretDigest;
 
 const ENCAPSULATION_BYTES: usize = 64;
@@ -32,6 +33,11 @@ pub(crate) fn random_blinding() -> Result<SecretDigest, RandomnessUnavailable> {
 
 pub(crate) fn random_position() -> Result<usize, RandomnessUnavailable> {
     random_bytes::<1>().map(|byte| usize::from(byte[0] & 1))
+}
+
+pub(crate) fn random_gap_offset() -> Result<u32, RandomnessUnavailable> {
+    const _: () = assert!(DEPOSIT_GAP_LIMIT == u8::MAX as u32 + 1);
+    random_bytes::<1>().map(|byte| u32::from(byte[0]))
 }
 
 pub(crate) struct Encapsulation {

@@ -390,17 +390,22 @@ fn blindings_are_fresh() {
 fn gap_limit() {
     let mut pool = SimulatedPool::new();
     let mut person = Person::new(4);
-    let mut landed = 0;
+    let mut landed = 0u32;
     for _ in 0..2 {
+        let first = person.wallet.next_deposit();
         for _ in 1..DEPOSIT_GAP_LIMIT {
             let skipped = person.wallet.prepare_deposit(1, 7).expect("within the gap");
             person.wallet.reserve_deposit(skipped.counter, pool.ledger + EXPIRY);
         }
+        let last = person.wallet.prepare_deposit(1, 7).expect("within the gap").counter;
+        assert!((first..first + DEPOSIT_GAP_LIMIT).contains(&last));
         deposit(&person, &mut pool, 1, 7);
         person.sync(&pool);
         landed += 1;
-        assert_eq!(person.wallet.next_deposit(), landed * DEPOSIT_GAP_LIMIT);
+        assert_eq!(person.wallet.next_deposit(), last + 1);
         assert_eq!(person.balance(1), u128::from(landed) * 7);
+        pool.ledger += EXPIRY + 1;
+        person.sync(&pool);
     }
     assert_recovers(&person, &pool);
     for _ in 0..DEPOSIT_GAP_LIMIT {

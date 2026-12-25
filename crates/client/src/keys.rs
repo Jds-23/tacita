@@ -12,7 +12,7 @@ use crate::context::{POOL_TAG_BYTES, PoolContext};
 use crate::secret::{SECRET_BYTES, SecretBytes, SecretDigest};
 
 pub const SEED_BYTES: usize = SECRET_BYTES;
-pub const DEPOSIT_GAP_LIMIT: u32 = 50;
+pub const DEPOSIT_GAP_LIMIT: u32 = 256;
 
 const SEED_PREFIX: Hrp = Hrp::parse_unchecked("pqseed");
 const VIEWING_PREFIX: Hrp = Hrp::parse_unchecked("pqview");

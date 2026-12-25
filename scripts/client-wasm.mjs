@@ -7,6 +7,7 @@ const [modulePath, fixturePath] = process.argv.slice(2);
 const wasm = createRequire(import.meta.url)(resolve(modulePath));
 const fixture = JSON.parse(readFileSync(fixturePath, "utf8"));
 const ENVELOPE_HEX = 2 * 1217;
+const DEPOSIT_GAP = 256;
 const OLD_ADDRESS = "A".repeat(1675);
 const fails = (action) => assert.throws(action, Error);
 const failsWith = (code, action) => assert.throws(action, (error) => error instanceof Error && error.code === code);
@@ -51,7 +52,9 @@ wallet.reserveNotes(withdraw.spend.nullifiers, terms.expiry_ledger);
 assert.equal(wallet.pending.notes.length, 1);
 wallet.releaseNotes(withdraw.spend.nullifiers);
 assert.equal(wallet.pending.notes.length, 0);
-assert.equal(wallet.prepareDeposit(1, "5").counter, 3);
+const { counter } = wallet.prepareDeposit(1, "5");
+const deposits = fixture.batch.events.filter(({ operation }) => operation === "deposit").length;
+assert.ok(counter >= deposits && counter < (deposits + 1) * DEPOSIT_GAP);
 
 const start = performance.now();
 const proved = wallet.prepareTransfer(fixture.receiver, 1, units, "memo", terms).prove();
