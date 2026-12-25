@@ -9,14 +9,16 @@ use spec::note::{self, decode_digest, encode_digest};
 
 use crate::address::{Address, decryption_key};
 use crate::context::PoolContext;
-use crate::envelope::{NotePlaintext, Opener};
+use crate::envelope::{MEMO_BYTES, NotePlaintext, Opener};
 use crate::history::{HistoryEntry, HistoryKind, decode_change_memo, recipient_prefix};
 use crate::keys::{DEPOSIT_GAP_LIMIT, OutputLabel, ViewingKey};
 use crate::note::{Encoded, NoteSource, Opening, OwnedNote, commit, nullify};
+use crate::secret::SecretDigest;
 use crate::tree::Tree;
 
-pub const SWAP_OUTPUT_INDEX: u8 = 2;
 pub const SPEND_OUTPUTS: u8 = 2;
+pub const SWAP_OUTPUT_FIRST: u8 = SPEND_OUTPUTS;
+pub const SWAP_OUTPUT_ATTEMPTS: u8 = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyncError {
@@ -66,6 +68,18 @@ pub struct Pending {
     pub deposits: Vec<(u32, u32)>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct WatchedInner {
+    origin: InnerOrigin,
+    is_seen: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InnerOrigin {
+    Deposit { counter: u32 },
+    Swap { first_nullifier: Encoded, output_index: u8 },
+}
+
 pub struct Wallet {
     context: PoolContext,
     viewing: ViewingKey,
@@ -75,7 +89,8 @@ pub struct Wallet {
     ledger: u32,
     notes: Vec<OwnedNote>,
     by_nullifier: BTreeMap<Encoded, usize>,
-    deposit_inners: BTreeMap<Encoded, u32>,
+    watched_inners: BTreeMap<Encoded, WatchedInner>,
+    public_notes: BTreeMap<u32, u64>,
     next_deposit: u32,
     history: Vec<HistoryEntry>,
     pending: Pending,
@@ -110,6 +125,14 @@ fn check_event(event: &PoolEvent) -> Result<Vec<Digest>, SyncError> {
     Ok(commitments)
 }
 
+fn unsolicited(asset: u32, amount: u64) -> HistoryKind {
+    HistoryKind::Received {
+        asset,
+        amount,
+        memo: [0; MEMO_BYTES],
+    }
+}
+
 impl Wallet {
     pub fn new(context: PoolContext, viewing: ViewingKey) -> Self {
         let mut wallet = Self {
@@ -121,7 +144,8 @@ impl Wallet {
             ledger: 0,
             notes: Vec::new(),
             by_nullifier: BTreeMap::new(),
-            deposit_inners: BTreeMap::new(),
+            watched_inners: BTreeMap::new(),
+            public_notes: BTreeMap::new(),
             next_deposit: 0,
             history: Vec::new(),
             pending: Pending::default(),
@@ -156,6 +180,10 @@ impl Wallet {
 
     pub fn history(&self) -> &[HistoryEntry] {
         &self.history
+    }
+
+    pub fn anonymity_upper_bound(&self, asset: u32) -> u64 {
+        self.public_notes.get(&asset).copied().unwrap_or(0)
     }
 
     pub fn next_deposit(&self) -> u32 {
@@ -278,13 +306,75 @@ impl Wallet {
             .retain(|(counter, expiry)| *expiry >= *ledger && *counter >= *next_deposit);
     }
 
+    fn watch(&mut self, blinding: &SecretDigest, origin: InnerOrigin) {
+        let inner = note::inner(self.address.owner(), &blinding.expose());
+        let watched = WatchedInner { origin, is_seen: false };
+        self.watched_inners.entry(encode_digest(&inner)).or_insert(watched);
+    }
+
     fn watch_deposits(&mut self, first: u32) {
-        let owner = self.viewing.owner();
         for counter in first..self.next_deposit.saturating_add(DEPOSIT_GAP_LIMIT) {
             let blinding = self.viewing.deposit_blinding(counter);
-            let inner = encode_digest(&note::inner(&owner, &blinding.expose()));
-            self.deposit_inners.insert(inner, counter);
+            self.watch(&blinding, InnerOrigin::Deposit { counter });
         }
+    }
+
+    fn watch_swaps(&mut self, first_nullifier: Encoded) {
+        for output_index in SWAP_OUTPUT_FIRST..SWAP_OUTPUT_FIRST + SWAP_OUTPUT_ATTEMPTS {
+            let origin = InnerOrigin::Swap {
+                first_nullifier,
+                output_index,
+            };
+            self.watch(&self.blinding_of(&origin), origin);
+        }
+    }
+
+    fn blinding_of(&self, origin: &InnerOrigin) -> SecretDigest {
+        match origin {
+            InnerOrigin::Deposit { counter } => self.viewing.deposit_blinding(*counter),
+            InnerOrigin::Swap {
+                first_nullifier,
+                output_index,
+            } => self
+                .viewing
+                .output_blinding(OutputLabel::Swap, first_nullifier, *output_index),
+        }
+    }
+
+    pub(crate) fn unused_swap_inner(&self, first_nullifier: &Encoded) -> Option<Encoded> {
+        (SWAP_OUTPUT_FIRST..SWAP_OUTPUT_FIRST + SWAP_OUTPUT_ATTEMPTS)
+            .map(|index| {
+                let blinding = self.viewing.output_blinding(OutputLabel::Swap, first_nullifier, index);
+                encode_digest(&note::inner(self.address.owner(), &blinding.expose()))
+            })
+            .find(|inner| self.watched_inners.get(inner).is_some_and(|watched| !watched.is_seen))
+    }
+
+    fn receive_inner(
+        &mut self,
+        event: &PoolEvent,
+        offset: u32,
+        (inner, asset, value): (&Hex32, u32, u64),
+        source: NoteSource,
+    ) -> Option<InnerOrigin> {
+        *self.public_notes.entry(asset).or_default() += 1;
+        let watched = self.watched_inners.get_mut(&inner.0)?;
+        watched.is_seen = true;
+        let origin = watched.origin;
+        let opening = Opening {
+            asset,
+            value,
+            blinding: self.blinding_of(&origin),
+        };
+        let is_received = self.receive(event, offset, opening, source);
+        if let InnerOrigin::Deposit { counter } = origin
+            && counter >= self.next_deposit
+        {
+            let first_unwatched = self.next_deposit + DEPOSIT_GAP_LIMIT;
+            self.next_deposit = counter + 1;
+            self.watch_deposits(first_unwatched);
+        }
+        is_received.then_some(origin)
     }
 
     fn observe(&mut self, event: &PoolEvent) {
@@ -342,7 +432,16 @@ impl Wallet {
                 got,
                 inner_out,
             } => {
+                let received = self.receive_inner(
+                    event,
+                    u32::from(SPEND_OUTPUTS),
+                    (inner_out, *asset_out, got.0),
+                    NoteSource::Swap,
+                );
                 let Some(spent) = self.mark_spent(event, nullifiers) else {
+                    if received.is_some() {
+                        self.record(event, unsolicited(*asset_out, got.0));
+                    }
                     return;
                 };
                 let kind = HistoryKind::Swapped {
@@ -352,44 +451,22 @@ impl Wallet {
                     fee: fee.0,
                     got: got.0,
                 };
-                let first = &nullifiers[0];
                 let change = &commitments[..usize::from(SPEND_OUTPUTS)];
-                let mut resolved = self.recover_change(event, OutputLabel::Swap, first, change, spent, withdrawal.0);
-                let opening = Opening {
-                    asset: *asset_out,
-                    value: got.0,
-                    blinding: self
-                        .viewing
-                        .output_blinding(OutputLabel::Swap, &first.0, SWAP_OUTPUT_INDEX),
-                };
-                let inner = note::inner(self.address.owner(), &opening.blinding.expose());
-                if encode_digest(&inner) == inner_out.0 {
-                    self.receive(event, u32::from(SWAP_OUTPUT_INDEX), opening, NoteSource::Swap);
-                } else {
-                    resolved = false;
-                }
+                let has_change =
+                    self.recover_change(event, OutputLabel::Swap, &nullifiers[0], change, spent, withdrawal.0);
+                let resolved = has_change && received.is_some();
                 self.record_spend(event, spent, resolved.then_some(kind));
             }
         }
     }
 
     fn observe_deposit(&mut self, event: &PoolEvent, asset: u32, amount: u64, inner: &Hex32) {
-        let Some(counter) = self.deposit_inners.get(&inner.0).copied() else {
-            return;
+        let kind = match self.receive_inner(event, 0, (inner, asset, amount), NoteSource::Deposit) {
+            Some(InnerOrigin::Deposit { .. }) => HistoryKind::Deposited { asset, amount },
+            Some(InnerOrigin::Swap { .. }) => unsolicited(asset, amount),
+            None => return,
         };
-        let opening = Opening {
-            asset,
-            value: amount,
-            blinding: self.viewing.deposit_blinding(counter),
-        };
-        if self.receive(event, 0, opening, NoteSource::Deposit) {
-            self.record(event, HistoryKind::Deposited { asset, amount });
-        }
-        if counter >= self.next_deposit {
-            let watched = self.next_deposit + DEPOSIT_GAP_LIMIT;
-            self.next_deposit = counter + 1;
-            self.watch_deposits(watched);
-        }
+        self.record(event, kind);
     }
 
     fn observe_transfer(
@@ -516,6 +593,7 @@ impl Wallet {
             return false;
         }
         self.by_nullifier.insert(nullifier, self.notes.len());
+        self.watch_swaps(nullifier);
         self.notes.push(OwnedNote {
             asset: opening.asset,
             value: opening.value,

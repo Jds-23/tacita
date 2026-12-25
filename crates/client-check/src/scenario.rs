@@ -1,15 +1,15 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use api::encoding::{Amount, HexBytes};
-use api::pool::{EventBody, PoolEvent, SpendCall};
+use api::pool::{DepositCall, EventBody, PoolEvent, SpendCall};
 use client::address::Address;
 use client::context::StellarAddress;
 use client::history::{HistoryKind, memo_from_text, memo_to_text, recipient_prefix};
-use client::keys::{DEPOSIT_GAP_LIMIT, Keys, Seed, SpendKey};
+use client::keys::{DEPOSIT_GAP_LIMIT, Keys, Seed, SpendKey, ViewingKey};
 use client::note::OwnedNote;
 use client::request::{RequestError, SwapOrder, Terms, UnprovenSpend};
 use client::select::Selection;
-use client::wallet::{Batch, SyncError, Wallet};
+use client::wallet::{Batch, SWAP_OUTPUT_ATTEMPTS, SyncError, Wallet};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
@@ -139,7 +139,6 @@ fn assert_recovers(person: &Person, pool: &SimulatedPool) {
 }
 
 pub fn sequence() -> String {
-    let mut random = StdRng::seed_from_u64(3);
     let mut pool = SimulatedPool::new();
     let (mut alice, mut bob) = (Person::new(1), Person::new(2));
     for amount in [100, 250, 400] {
@@ -151,14 +150,7 @@ pub fn sequence() -> String {
     let bob_address = Address::from_text(&bob.wallet.address().to_text()).expect("address text");
     let transfer = alice
         .wallet
-        .prepare_transfer(
-            &alice.spend,
-            &bob_address,
-            (1, 420),
-            &memo,
-            &terms(&pool, 0),
-            &mut random,
-        )
+        .prepare_transfer(&alice.spend, &bob_address, (1, 420), &memo, &terms(&pool, 0))
         .expect("transfer is funded");
     spend(&mut pool, transfer);
     alice.sync(&pool);
@@ -166,38 +158,32 @@ pub fn sequence() -> String {
     assert_eq!((alice.balance(1), bob.balance(1)), (330, 420));
     let swap = bob
         .wallet
-        .prepare_swap(
-            &bob.spend,
-            (1, 300),
-            &order(2, quote(290)),
-            &terms(&pool, 10),
-            &mut random,
-        )
+        .prepare_swap(&bob.spend, (1, 300), &order(2, quote(290)), &terms(&pool, 10))
         .expect("swap is funded");
     spend(&mut pool, swap);
     bob.sync(&pool);
     assert_eq!((bob.balance(1), bob.balance(2)), (120, u128::from(quote(290))));
     let withdraw = bob
         .wallet
-        .prepare_withdraw(&bob.spend, (2, quote(290)), &recipient(), &terms(&pool, 5), &mut random)
+        .prepare_withdraw(&bob.spend, (2, quote(290)), &recipient(), &terms(&pool, 5))
         .expect("withdrawal is funded");
     spend(&mut pool, withdraw);
     bob.sync(&pool);
     assert_eq!((bob.balance(1), bob.balance(2)), (120, 0));
     let consolidation = alice
         .wallet
-        .prepare_consolidation(&alice.spend, (1, 330), &terms(&pool, 0), &mut random)
+        .prepare_consolidation(&alice.spend, (1, 330), &terms(&pool, 0))
         .expect("funded");
     assert!(consolidation.is_none());
     deposit(&alice, &mut pool, 1, 5);
     alice.sync(&pool);
     let blocked = alice
         .wallet
-        .prepare_withdraw(&alice.spend, (1, 335), &recipient(), &terms(&pool, 1), &mut random);
+        .prepare_withdraw(&alice.spend, (1, 335), &recipient(), &terms(&pool, 1));
     assert_eq!(blocked.err(), Some(RequestError::NeedsConsolidation { transfers: 1 }));
     let merge = alice
         .wallet
-        .prepare_consolidation(&alice.spend, (1, 335), &terms(&pool, 0), &mut random)
+        .prepare_consolidation(&alice.spend, (1, 335), &terms(&pool, 0))
         .expect("funded")
         .expect("needs a merge");
     spend(&mut pool, merge);
@@ -205,7 +191,7 @@ pub fn sequence() -> String {
     assert!(matches!(alice.wallet.select(1, 335), Selection::Pair(_)));
     let all = alice
         .wallet
-        .prepare_withdraw(&alice.spend, (1, 335), &recipient(), &terms(&pool, 1), &mut random)
+        .prepare_withdraw(&alice.spend, (1, 335), &recipient(), &terms(&pool, 1))
         .expect("funded after the merge");
     spend(&mut pool, all);
     alice.sync(&pool);
@@ -229,10 +215,80 @@ pub fn sequence() -> String {
     bob.sync(&pool);
     assert_recovers(&alice, &pool);
     assert_recovers(&bob, &pool);
+    assert_eq!(bob.wallet.anonymity_upper_bound(1), 4);
+    assert_eq!(bob.wallet.anonymity_upper_bound(2), 1);
+    assert_eq!(bob.wallet.anonymity_upper_bound(3), 0);
+    view_only(&alice, &pool);
+    front_running();
     gap_limit();
     reservations();
     requests();
     format!("{} pool events, {} leaves", pool.events.len(), pool.next_index())
+}
+
+fn view_only(owner: &Person, pool: &SimulatedPool) {
+    let context = context(1);
+    let text = owner.wallet.viewing().to_text(&context);
+    let viewing = ViewingKey::from_text(&text, &context).expect("viewing key text");
+    let mut watcher = Wallet::new(context, viewing);
+    watcher.apply(&pool.batch(0)).expect("pool state is consistent");
+    assert_eq!(snapshot(&watcher), snapshot(&owner.wallet));
+}
+
+fn front_running() {
+    let mut pool = SimulatedPool::new();
+    let mut person = Person::new(10);
+    let first = person.wallet.prepare_deposit(1, 90).expect("deposit is valid");
+    pool.deposit(&first.call).expect("copied deposit lands first");
+    assert_eq!(pool.deposit(&first.call), Err(PoolError::Duplicate));
+    person.sync(&pool);
+    assert_eq!(person.balance(1), 90);
+    let second = person.wallet.prepare_deposit(1, 90).expect("deposit is valid");
+    assert_ne!(second.call.inner, first.call.inner);
+    pool.deposit(&second.call).expect("retry is accepted");
+    pool.ledger += 1;
+    person.sync(&pool);
+    let sold = 50;
+    let mut inners = BTreeSet::new();
+    for round in 1..=SWAP_OUTPUT_ATTEMPTS {
+        let swap = person
+            .wallet
+            .prepare_swap(&person.spend, (1, sold), &order(2, 1), &terms(&pool, 0))
+            .expect("swap is funded");
+        let call = prove(swap);
+        let SpendCall::Swap { order, .. } = &call else {
+            panic!("not a swap");
+        };
+        assert!(inners.insert(order.inner_out));
+        if round == SWAP_OUTPUT_ATTEMPTS {
+            pool.spend(&call).expect("last attempt is accepted");
+            pool.ledger += 1;
+            break;
+        }
+        let copied = DepositCall {
+            asset: 2,
+            amount: Amount(quote(sold)),
+            inner: order.inner_out,
+        };
+        pool.deposit(&copied).expect("copied output lands first");
+        assert_eq!(pool.spend(&call), Err(PoolError::Duplicate));
+        pool.ledger += 1;
+        person.sync(&pool);
+        assert_eq!(person.balance(2), u128::from(quote(sold)) * u128::from(round));
+    }
+    person.sync(&pool);
+    assert_eq!(
+        person.balance(2),
+        u128::from(quote(sold)) * u128::from(SWAP_OUTPUT_ATTEMPTS)
+    );
+    assert_eq!(person.balance(1), 180 - u128::from(sold));
+    let gift = person
+        .wallet
+        .prepare_withdraw(&person.spend, (2, quote(sold)), &recipient(), &terms(&pool, 0))
+        .expect("front-run output is spendable");
+    spend(&mut pool, gift);
+    person.sync(&pool);
+    assert_recovers(&person, &pool);
 }
 
 fn gap_limit() {
@@ -266,14 +322,13 @@ fn gap_limit() {
 }
 
 fn reservations() {
-    let mut random = StdRng::seed_from_u64(4);
     let mut pool = SimulatedPool::new();
     let mut person = Person::new(5);
     deposit(&person, &mut pool, 1, 50);
     person.sync(&pool);
     let attempt = person
         .wallet
-        .prepare_withdraw(&person.spend, (1, 20), &recipient(), &terms(&pool, 1), &mut random)
+        .prepare_withdraw(&person.spend, (1, 20), &recipient(), &terms(&pool, 1))
         .expect("funded");
     let spend_terms = attempt.call_without_proof().spend().clone();
     person
@@ -284,7 +339,7 @@ fn reservations() {
     assert_eq!(person.wallet.balances()[0].pending, 50);
     let blocked = person
         .wallet
-        .prepare_withdraw(&person.spend, (1, 20), &recipient(), &terms(&pool, 1), &mut random);
+        .prepare_withdraw(&person.spend, (1, 20), &recipient(), &terms(&pool, 1));
     assert_eq!(blocked.err(), Some(RequestError::Insufficient { available: 0 }));
     let saved = serde_json::to_string(person.wallet.pending()).expect("pending serializes");
     let mut reopened = Person::new(5);
@@ -300,7 +355,6 @@ fn reservations() {
 }
 
 fn requests() {
-    let mut random = StdRng::seed_from_u64(5);
     let mut pool = SimulatedPool::new();
     let mut person = Person::new(6);
     deposit(&person, &mut pool, 1, u64::MAX / 2);
@@ -308,9 +362,9 @@ fn requests() {
     let stranger = Person::new(7);
     let (wallet, key) = (&person.wallet, &person.spend);
     let good = terms(&pool, 1);
-    let mut withdraw = |key: &SpendKey, funds: (u32, u64), to: &str, terms: &Terms| {
+    let withdraw = |key: &SpendKey, funds: (u32, u64), to: &str, terms: &Terms| {
         let to = StellarAddress::parse(to).expect("address");
-        wallet.prepare_withdraw(key, funds, &to, terms, &mut random).err()
+        wallet.prepare_withdraw(key, funds, &to, terms).err()
     };
     assert_eq!(withdraw(key, (1, 5), RECIPIENT, &good), None);
     assert_eq!(withdraw(key, (1, 0), RECIPIENT, &good), Some(RequestError::ZeroAmount));
@@ -333,7 +387,7 @@ fn requests() {
         ..good
     };
     assert_eq!(withdraw(key, (1, 5), RECIPIENT, &expired), Some(RequestError::Expired));
-    let mut swap = |order: &SwapOrder| wallet.prepare_swap(key, (1, 5), order, &good, &mut random).err();
+    let swap = |order: &SwapOrder| wallet.prepare_swap(key, (1, 5), order, &good).err();
     assert_eq!(swap(&order(1, 1)), Some(RequestError::SameAsset));
     assert_eq!(swap(&order(2, 0)), Some(RequestError::ZeroMinimum));
     assert_eq!(swap(&order(0, 1)), Some(RequestError::InvalidAsset));
@@ -491,7 +545,6 @@ const BATCH_EDITS: [(&str, BatchEdit); 17] = [
 ];
 
 pub fn tampering() -> String {
-    let mut random = StdRng::seed_from_u64(6);
     let mut pool = SimulatedPool::new();
     let mut person = Person::new(8);
     let other = Person::new(9);
@@ -501,14 +554,7 @@ pub fn tampering() -> String {
     let transfer = prove(
         person
             .wallet
-            .prepare_transfer(
-                &person.spend,
-                other.wallet.address(),
-                (1, 400),
-                &memo,
-                &terms(&pool, 0),
-                &mut random,
-            )
+            .prepare_transfer(&person.spend, other.wallet.address(), (1, 400), &memo, &terms(&pool, 0))
             .expect("funded"),
     );
     let mut edits =
@@ -519,14 +565,14 @@ pub fn tampering() -> String {
     let withdraw = prove(
         person
             .wallet
-            .prepare_withdraw(&person.spend, (1, 100), &recipient(), &terms(&pool, 1), &mut random)
+            .prepare_withdraw(&person.spend, (1, 100), &recipient(), &terms(&pool, 1))
             .expect("funded"),
     );
     edits += assert_tampered(&pool, &withdraw, &SPEND_EDITS) + assert_tampered(&pool, &withdraw, &WITHDRAW_EDITS);
     let swap = prove(
         person
             .wallet
-            .prepare_swap(&person.spend, (1, 100), &order(2, 100), &terms(&pool, 1), &mut random)
+            .prepare_swap(&person.spend, (1, 100), &order(2, 100), &terms(&pool, 1))
             .expect("funded"),
     );
     edits += assert_tampered(&pool, &swap, &SPEND_EDITS) + assert_tampered(&pool, &swap, &SWAP_EDITS);
@@ -599,18 +645,15 @@ pub fn random_operations() -> String {
                     (asset, amount),
                     &[0; 36],
                     &terms(&pool, 0),
-                    &mut random,
                 )),
             ),
             3 => (
                 "withdraw",
-                Some(person.wallet.prepare_withdraw(
-                    &person.spend,
-                    (asset, amount),
-                    &recipient(),
-                    &terms(&pool, fee),
-                    &mut random,
-                )),
+                Some(
+                    person
+                        .wallet
+                        .prepare_withdraw(&person.spend, (asset, amount), &recipient(), &terms(&pool, fee)),
+                ),
             ),
             _ => (
                 "swap",
@@ -619,7 +662,6 @@ pub fn random_operations() -> String {
                     (asset, amount.max(4)),
                     &order(1 + asset % ASSETS, 1),
                     &terms(&pool, fee),
-                    &mut random,
                 )),
             ),
         };
@@ -635,7 +677,7 @@ pub fn random_operations() -> String {
             Some(Err(RequestError::NeedsConsolidation { .. })) => {
                 let merge = person
                     .wallet
-                    .prepare_consolidation(&person.spend, (asset, amount.max(4)), &terms(&pool, 0), &mut random)
+                    .prepare_consolidation(&person.spend, (asset, amount.max(4)), &terms(&pool, 0))
                     .expect("funded")
                     .expect("needs a merge");
                 spend(&mut pool, merge);

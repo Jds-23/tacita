@@ -2,11 +2,9 @@ use core::fmt;
 
 use api::encoding::{Amount, Hex32, HexBytes};
 use api::pool::{DepositCall, Order, Spend, SpendCall};
-use rand_core::CryptoRng;
 use spec::binding::{Context, Hash, Operation, swap_body, transfer_body};
 use spec::hash::Digest;
-use spec::note::{self, DIGEST_BYTES, EMPTY_LEAF, PRIVATE_ASSET, TREE_DEPTH, WIDE_DIGEST_BYTES, encode_digest};
-use zeroize::Zeroizing;
+use spec::note::{self, DIGEST_BYTES, EMPTY_LEAF, PRIVATE_ASSET, TREE_DEPTH, encode_digest};
 
 use crate::address::Address;
 use crate::context::{PoolContext, StellarAddress, keccak};
@@ -14,10 +12,11 @@ use crate::envelope::{EnvelopeError, Memo, NotePlaintext, seal};
 use crate::history::encode_change_memo;
 use crate::keys::{DEPOSIT_GAP_LIMIT, OutputLabel, SpendKey};
 use crate::note::{asset_element, commit};
+use crate::random::{RandomnessUnavailable, random_blinding, random_position};
 use crate::secret::SecretDigest;
 use crate::select::{Candidate, Selection, select};
 use crate::tree::Path;
-use crate::wallet::{SPEND_OUTPUTS, SWAP_OUTPUT_INDEX, Wallet};
+use crate::wallet::{SPEND_OUTPUTS, Wallet};
 
 pub const SPEND_INPUTS: usize = 2;
 pub const BINDING_LIMBS: usize = 16;
@@ -38,6 +37,8 @@ pub enum RequestError {
     TooManyPendingDeposits,
     Envelope(EnvelopeError),
     MalformedCall,
+    TooManyDuplicates,
+    RandomnessUnavailable,
 }
 
 impl fmt::Display for RequestError {
@@ -62,11 +63,19 @@ impl fmt::Display for RequestError {
             Self::TooManyPendingDeposits => formatter.write_str("too many deposits are pending"),
             Self::Envelope(error) => error.fmt(formatter),
             Self::MalformedCall => formatter.write_str("call has a malformed field"),
+            Self::TooManyDuplicates => formatter.write_str("every swap output for this note was already inserted"),
+            Self::RandomnessUnavailable => RandomnessUnavailable.fmt(formatter),
         }
     }
 }
 
 impl std::error::Error for RequestError {}
+
+impl From<RandomnessUnavailable> for RequestError {
+    fn from(_: RandomnessUnavailable) -> Self {
+        Self::RandomnessUnavailable
+    }
+}
 
 impl From<EnvelopeError> for RequestError {
     fn from(error: EnvelopeError) -> Self {
@@ -200,18 +209,6 @@ pub fn binding(context: &PoolContext, call: &SpendCall) -> Result<Hash, RequestE
     Ok(keccak(&context.encode()))
 }
 
-fn random_blinding(random: &mut impl CryptoRng) -> SecretDigest {
-    let mut wide = Zeroizing::new([0u8; WIDE_DIGEST_BYTES]);
-    random.fill_bytes(wide.as_mut_slice());
-    SecretDigest::reduce(&wide)
-}
-
-fn random_position(random: &mut impl CryptoRng) -> usize {
-    let mut byte = [0u8; 1];
-    random.fill_bytes(&mut byte);
-    usize::from(byte[0] & 1)
-}
-
 struct Inputs {
     witnesses: [InputWitness; SPEND_INPUTS],
     nullifiers: [Digest; SPEND_INPUTS],
@@ -275,13 +272,12 @@ impl Wallet {
         (asset, amount): (u32, u64),
         memo: &Memo,
         terms: &Terms,
-        random: &mut impl CryptoRng,
     ) -> Result<UnprovenSpend, RequestError> {
         if amount == 0 {
             return Err(RequestError::ZeroAmount);
         }
         let selected = self.choose(asset, amount)?;
-        self.transfer_from(spend_key, recipient, (asset, amount), &selected, memo, terms, random)
+        self.transfer_from(spend_key, recipient, (asset, amount), &selected, memo, terms)
     }
 
     pub fn prepare_consolidation(
@@ -289,7 +285,6 @@ impl Wallet {
         spend_key: &SpendKey,
         (asset, amount): (u32, u64),
         terms: &Terms,
-        random: &mut impl CryptoRng,
     ) -> Result<Option<UnprovenSpend>, RequestError> {
         match self.select(asset, amount) {
             Selection::Single(_) | Selection::Pair(_) => Ok(None),
@@ -298,7 +293,7 @@ impl Wallet {
                 let total: u128 = merge.iter().map(|index| u128::from(self.notes()[*index].value)).sum();
                 let merged = u64::try_from(total).map_err(|_| RequestError::ChangeTooLarge)?;
                 let memo = encode_change_memo(self.address().id(), merged);
-                self.transfer_from(spend_key, self.address(), (asset, merged), &merge, &memo, terms, random)
+                self.transfer_from(spend_key, self.address(), (asset, merged), &merge, &memo, terms)
                     .map(Some)
             }
         }
@@ -313,21 +308,20 @@ impl Wallet {
         selected: &[usize],
         memo: &Memo,
         terms: &Terms,
-        random: &mut impl CryptoRng,
     ) -> Result<UnprovenSpend, RequestError> {
         if terms.fee != 0 {
             return Err(RequestError::FeeTooHigh);
         }
-        let inputs = self.inputs(selected, asset, random)?;
+        let inputs = self.inputs(selected, asset)?;
         let change = inputs.change(amount)?;
-        let payment_position = random_position(random);
+        let payment_position = random_position()?;
         let first = inputs.first();
         let mut envelopes = [HexBytes(Vec::new()), HexBytes(Vec::new())];
         let mut outputs = Vec::with_capacity(usize::from(SPEND_OUTPUTS));
         for (index, position) in (0..SPEND_OUTPUTS).zip(0usize..) {
             let is_payment = position == payment_position;
             let (address, value, blinding, memo) = if is_payment {
-                (recipient, amount, random_blinding(random), *memo)
+                (recipient, amount, random_blinding()?, *memo)
             } else {
                 let blinding = self.viewing().output_blinding(OutputLabel::Transfer, &first, index);
                 let memo = encode_change_memo(recipient.id(), amount);
@@ -345,7 +339,7 @@ impl Wallet {
                 memo,
             };
             let commitment = encode_digest(&output.commitment(asset)?);
-            envelopes[position] = HexBytes(seal(self.context(), address, &commitment, &plaintext, random)?);
+            envelopes[position] = HexBytes(seal(self.context(), address, &commitment, &plaintext)?);
             outputs.push(output);
         }
         self.assemble(spend_key, asset, inputs, outputs, 0, terms, |spend| {
@@ -359,12 +353,11 @@ impl Wallet {
         (asset, withdrawal): (u32, u64),
         recipient: &StellarAddress,
         terms: &Terms,
-        random: &mut impl CryptoRng,
     ) -> Result<UnprovenSpend, RequestError> {
         if *recipient == self.context().pool {
             return Err(RequestError::InvalidRecipient);
         }
-        let (inputs, outputs) = self.public_spend((asset, withdrawal), OutputLabel::Withdraw, terms, random)?;
+        let (inputs, outputs) = self.public_spend((asset, withdrawal), OutputLabel::Withdraw, terms)?;
         let recipient = recipient.to_string();
         self.assemble(spend_key, asset, inputs, outputs, withdrawal, terms, |spend| {
             SpendCall::Withdraw { spend, recipient }
@@ -377,7 +370,6 @@ impl Wallet {
         (asset, withdrawal): (u32, u64),
         order: &SwapOrder,
         terms: &Terms,
-        random: &mut impl CryptoRng,
     ) -> Result<UnprovenSpend, RequestError> {
         if order.asset_out == asset {
             return Err(RequestError::SameAsset);
@@ -386,16 +378,15 @@ impl Wallet {
         if order.minimum_out == 0 {
             return Err(RequestError::ZeroMinimum);
         }
-        let (inputs, outputs) = self.public_spend((asset, withdrawal), OutputLabel::Swap, terms, random)?;
-        let blinding = self
-            .viewing()
-            .output_blinding(OutputLabel::Swap, &inputs.first(), SWAP_OUTPUT_INDEX);
-        let inner = note::inner(self.address().owner(), &blinding.expose());
+        let (inputs, outputs) = self.public_spend((asset, withdrawal), OutputLabel::Swap, terms)?;
+        let inner_out = self
+            .unused_swap_inner(&inputs.first())
+            .ok_or(RequestError::TooManyDuplicates)?;
         let order = Order {
             adapter: order.adapter.to_string(),
             asset_out: order.asset_out,
             minimum_out: Amount(order.minimum_out),
-            inner_out: Hex32(encode_digest(&inner)),
+            inner_out: Hex32(inner_out),
             route: HexBytes(order.route.clone()),
         };
         self.assemble(spend_key, asset, inputs, outputs, withdrawal, terms, |spend| {
@@ -418,7 +409,6 @@ impl Wallet {
         (asset, withdrawal): (u32, u64),
         label: OutputLabel,
         terms: &Terms,
-        random: &mut impl CryptoRng,
     ) -> Result<(Inputs, Vec<OutputWitness>), RequestError> {
         if withdrawal == 0 {
             return Err(RequestError::ZeroAmount);
@@ -427,9 +417,9 @@ impl Wallet {
             return Err(RequestError::FeeTooHigh);
         }
         let selected = self.choose(asset, withdrawal)?;
-        let inputs = self.inputs(&selected, asset, random)?;
+        let inputs = self.inputs(&selected, asset)?;
         let change = inputs.change(withdrawal)?;
-        let change_position = random_position(random);
+        let change_position = random_position()?;
         let first = inputs.first();
         let outputs = (0..SPEND_OUTPUTS)
             .zip(0usize..)
@@ -442,7 +432,7 @@ impl Wallet {
         Ok((inputs, outputs))
     }
 
-    fn inputs(&self, selected: &[usize], asset: u32, random: &mut impl CryptoRng) -> Result<Inputs, RequestError> {
+    fn inputs(&self, selected: &[usize], asset: u32) -> Result<Inputs, RequestError> {
         assert!(!selected.is_empty() && selected.len() <= SPEND_INPUTS);
         let owner = self.address().owner();
         let mut total = 0u128;
@@ -462,7 +452,7 @@ impl Wallet {
             } else {
                 InputWitness {
                     value: 0,
-                    blinding: random_blinding(random),
+                    blinding: random_blinding()?,
                     leaf_index: 0,
                     path: [EMPTY_LEAF; TREE_DEPTH],
                     dummy: true,

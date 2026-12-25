@@ -6,6 +6,7 @@ pub mod envelope;
 pub mod history;
 pub mod keys;
 pub mod note;
+pub mod random;
 pub mod request;
 pub mod secret;
 pub mod select;
@@ -13,4 +14,3 @@ pub mod tree;
 pub mod wallet;
 
 pub use api;
-pub use rand_core;

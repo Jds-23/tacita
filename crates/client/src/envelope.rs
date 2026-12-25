@@ -4,13 +4,13 @@ use hpke::aead::ChaCha20Poly1305;
 use hpke::kdf::HkdfSha256;
 use hpke::kem::XWing;
 use hpke::{Deserializable, Kem, OpModeR, OpModeS, Serializable, single_shot_open, single_shot_seal_with_rng};
-use rand_core::CryptoRng;
 use spec::binding::{ADDRESS_BYTES, HASH_BYTES};
 use spec::note::DIGEST_BYTES;
 use zeroize::Zeroizing;
 
 use crate::address::{Address, EncryptionPrivateKey};
 use crate::context::PoolContext;
+use crate::random::Encapsulation;
 use crate::secret::SecretDigest;
 
 pub const MEMO_BYTES: usize = 36;
@@ -40,6 +40,7 @@ pub enum EnvelopeError {
     Version,
     Blinding,
     Seal,
+    RandomnessUnavailable,
 }
 
 impl fmt::Display for EnvelopeError {
@@ -50,6 +51,7 @@ impl fmt::Display for EnvelopeError {
             Self::Version => "envelope version is unknown",
             Self::Blinding => "envelope blinding is not canonical",
             Self::Seal => "envelope could not be sealed",
+            Self::RandomnessUnavailable => "operating system randomness is unavailable",
         })
     }
 }
@@ -102,17 +104,18 @@ pub fn seal(
     recipient: &Address,
     commitment: &[u8; DIGEST_BYTES],
     plaintext: &NotePlaintext,
-    random: &mut impl CryptoRng,
 ) -> Result<Vec<u8>, EnvelopeError> {
+    let mut random = Encapsulation::fresh().map_err(|_| EnvelopeError::RandomnessUnavailable)?;
     let (encapsulated, sealed) = single_shot_seal_with_rng::<ChaCha20Poly1305, HkdfSha256, XWing>(
         &OpModeS::Base,
         recipient.encryption(),
         &info(context),
         plaintext.encode().as_slice(),
         commitment,
-        random,
+        &mut random,
     )
     .map_err(|_| EnvelopeError::Seal)?;
+    random.finish().map_err(|_| EnvelopeError::RandomnessUnavailable)?;
     let mut envelope = Vec::with_capacity(ENVELOPE_BYTES);
     envelope.extend_from_slice(&encapsulated.to_bytes());
     envelope.extend_from_slice(&sealed);

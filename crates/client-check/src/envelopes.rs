@@ -97,7 +97,7 @@ pub fn run() -> String {
     for _ in 0..ROUNDS {
         let plaintext = plaintext(3, random.next_u64() | 1, &mut random);
         let commitment = commitment(&recipient, &plaintext);
-        let envelope = seal(&pool, &recipient, &commitment, &plaintext, &mut random).expect("seal");
+        let envelope = seal(&pool, &recipient, &commitment, &plaintext).expect("seal");
         let mut target = wallet(2, 1);
         deliver(&mut target, commitment, envelope.clone());
         assert_eq!(target.balances().len(), 1);
@@ -108,7 +108,10 @@ pub fn run() -> String {
     }
     let good = plaintext(3, 1_000, &mut random);
     let commitment = commitment(&recipient, &good);
-    let envelope = seal(&pool, &recipient, &commitment, &good, &mut random).expect("seal");
+    let envelope = seal(&pool, &recipient, &commitment, &good).expect("seal");
+    let resealed = seal(&pool, &recipient, &commitment, &good).expect("seal");
+    assert_ne!(resealed[..32], envelope[..32]);
+    assert_ne!(resealed[1088..], envelope[1088..]);
     for position in 0..ENVELOPE_BYTES {
         let mut tampered = envelope.clone();
         tampered[position] ^= 1 << (position % 8);
@@ -151,20 +154,13 @@ pub fn run() -> String {
     ];
     let lie_count = lies.len();
     for lie in lies {
-        let sealed = seal(&pool, &recipient, &commitment, &lie, &mut random).expect("seal");
+        let sealed = seal(&pool, &recipient, &commitment, &lie).expect("seal");
         rejected(commitment, sealed);
     }
-    let foreign = seal(&context(2), &recipient, &commitment, &good, &mut random).expect("seal");
+    let foreign = seal(&context(2), &recipient, &commitment, &good).expect("seal");
     rejected(commitment, foreign);
     let other = plaintext(3, 9, &mut random);
-    let unbound = seal(
-        &pool,
-        &recipient,
-        &self::commitment(&recipient, &other),
-        &good,
-        &mut random,
-    )
-    .expect("seal");
+    let unbound = seal(&pool, &recipient, &self::commitment(&recipient, &other), &good).expect("seal");
     rejected(commitment, unbound);
     plaintexts(&good);
     let microseconds = scan_time(&commitment, &envelope);

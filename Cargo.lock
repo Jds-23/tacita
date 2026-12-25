@@ -404,6 +404,7 @@ dependencies = [
  "api",
  "base64 0.22.1",
  "bech32",
+ "getrandom 0.4.4",
  "hkdf",
  "hpke",
  "p3-field",
