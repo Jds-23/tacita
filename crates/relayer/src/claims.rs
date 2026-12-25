@@ -11,9 +11,15 @@ const REMEMBERED_CALLS: usize = 4096;
 pub type Outcome = Result<Hex32, ErrorCode>;
 pub type CallHash = [u8; 32];
 
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Report {
+    pub accepted: Option<Hex32>,
+    pub outcome: Option<Outcome>,
+}
+
 struct Entry {
     call: CallHash,
-    outcome: watch::Receiver<Option<Outcome>>,
+    report: watch::Receiver<Report>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -35,8 +41,8 @@ pub struct Claims {
 }
 
 pub enum Claim {
-    New(watch::Sender<Option<Outcome>>),
-    Known(watch::Receiver<Option<Outcome>>),
+    New(watch::Sender<Report>),
+    Known(watch::Receiver<Report>),
 }
 
 impl From<&Spend> for Keys {
@@ -65,7 +71,7 @@ impl Claims {
         let known = keys.nullifiers.iter().find_map(|key| table.nullifiers.get(key));
         if let Some(entry) = known {
             return if entry.call == call {
-                Ok(Claim::Known(entry.outcome.clone()))
+                Ok(Claim::Known(entry.report.clone()))
             } else {
                 Err(ErrorCode::NullifierSpent)
             };
@@ -73,8 +79,8 @@ impl Claims {
         if keys.commitments.iter().any(|key| table.commitments.contains_key(key)) {
             return Err(ErrorCode::DuplicateCommitment);
         }
-        let (sender, outcome) = watch::channel(None);
-        let entry = Arc::new(Entry { call, outcome });
+        let (sender, report) = watch::channel(Report::default());
+        let entry = Arc::new(Entry { call, report });
         for nullifier in &keys.nullifiers {
             table.nullifiers.insert(*nullifier, Arc::clone(&entry));
         }

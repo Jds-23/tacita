@@ -15,7 +15,7 @@ use services::xdr::{
 use crate::secret::Account;
 
 pub const LIFETIME_SECONDS: u64 = 90;
-const CHUNK_WRITE_BYTES: u32 = 8_600;
+const CHUNK_WRITE_BYTES: u32 = 2_400;
 const CHUNK_FEE_STROOPS: i64 = 400_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,14 +131,21 @@ pub fn invocation(pool: &ScAddress, call: &SpendCall) -> Result<InvokeContractAr
     })
 }
 
-pub fn relayer_authorization(invocation: &InvokeContractArgs) -> SorobanAuthorizationEntry {
-    SorobanAuthorizationEntry {
+pub fn relayer_authorization(
+    invocation: &InvokeContractArgs,
+    approval: &[u8; 32],
+) -> Result<SorobanAuthorizationEntry, BuildError> {
+    let approved = InvokeContractArgs {
+        args: vec![bytes(approval)?].try_into()?,
+        ..invocation.clone()
+    };
+    Ok(SorobanAuthorizationEntry {
         credentials: SorobanCredentials::SourceAccount,
         root_invocation: SorobanAuthorizedInvocation {
-            function: SorobanAuthorizedFunction::ContractFn(invocation.clone()),
+            function: SorobanAuthorizedFunction::ContractFn(approved),
             sub_invocations: VecM::default(),
         },
-    }
+    })
 }
 
 pub fn pool_operation(

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod approval;
 mod channels;
 mod check;
 mod claims;
@@ -114,12 +115,7 @@ async fn submit(
         .try_acquire()
         .map_err(|_| Refusal(ErrorCode::RateLimited))?;
     let call: SubmitRequest = read_json(body, MAXIMUM_SUBMIT_BYTES).await?;
-    let mut outcome = shared.relayer.accept(call)?;
-    let settled = outcome
-        .wait_for(Option::is_some)
-        .await
-        .map_err(|_| Refusal(ErrorCode::Unavailable))?;
-    let transaction = answer(*settled)?;
+    let transaction = answer(shared.relayer.accept(call)?).await?;
     Ok(Json(SubmitResponse { transaction }))
 }
 
@@ -199,7 +195,6 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let relayer = Arc::new(Relayer {
         pool: deployment.pool.parse().map_err(|_| "pool address is invalid")?,
         channels: Channels::new(&account, channels),
-        swaps: Semaphore::new(1),
         claims: Claims::default(),
         sponsor: SponsorBudget::open(&sponsor, policy.sponsored_stroops_per_day)?,
         ledger: AtomicU32::new(rpc.health().await?.latest_ledger),

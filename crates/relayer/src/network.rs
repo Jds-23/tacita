@@ -1,11 +1,14 @@
 use core::time::Duration;
 
 use services::rpc::{Rpc, RpcError, SendStatus, TransactionStatus, decode_xdr, encode_xdr};
-use services::xdr::{AccountEntry, AccountId, LedgerEntryData, LedgerKey, LedgerKeyAccount, TransactionResult};
+use services::xdr::{
+    AccountEntry, AccountId, LedgerEntryData, LedgerKey, LedgerKeyAccount, OperationResult, OperationResultTr,
+    TransactionResult, TransactionResultResult,
+};
 
 use crate::transaction::{Signed, now};
 
-const SEND_WINDOW: Duration = Duration::from_secs(45);
+const SEND_WINDOW: Duration = Duration::from_secs(30);
 const RETRY_DELAY: Duration = Duration::from_millis(1500);
 const FOLLOW_DELAY: Duration = Duration::from_millis(1000);
 const CLOCK_SKEW_SECONDS: u64 = 300;
@@ -26,7 +29,17 @@ pub enum Finality {
 
 fn result_name(text: Option<&str>) -> &'static str {
     text.and_then(|text| decode_xdr::<TransactionResult>(text).ok())
-        .map_or("unknown", |result| result.result.name())
+        .map_or("unknown", |result| outcome_name(&result.result))
+}
+
+fn outcome_name(result: &TransactionResultResult) -> &'static str {
+    match result {
+        TransactionResultResult::TxFailed(operations) => match operations.first() {
+            Some(OperationResult::OpInner(OperationResultTr::InvokeHostFunction(inner))) => inner.name(),
+            _ => result.name(),
+        },
+        _ => result.name(),
+    }
 }
 
 pub async fn send(rpc: &Rpc, signed: &Signed) -> Result<Acceptance, RpcError> {
