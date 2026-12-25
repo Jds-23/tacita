@@ -238,4 +238,4 @@ Every commit in this repository was made during the submission period. AI agents
 
 ## Licence
 
-TODO(coordinator): the repository has no licence file. Entries must be open source, so the owner needs to choose one.
+Licensed under the [Apache License 2.0](LICENSE).
