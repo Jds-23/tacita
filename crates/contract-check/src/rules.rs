@@ -1,4 +1,6 @@
-use pool::{Order, PoolError, Spend};
+use p3_field::PrimeField32;
+use p3_koala_bear::KoalaBear;
+use pool::{Key, Order, PoolError, Spend};
 use soroban_sdk::testutils::{Address as _, Ledger as _};
 use soroban_sdk::{Address, Bytes, Env};
 
@@ -395,6 +397,13 @@ pub fn arguments(artifacts: &Artifacts) {
             1,
             world.random_bytes(),
         ),
+        (
+            "deposit of an asset plus the field order",
+            PoolError::UnknownAsset,
+            ASSET_A + KoalaBear::ORDER_U32,
+            1,
+            world.random_bytes(),
+        ),
     ] {
         assert_eq!(world.deposit(asset, amount, &inner), Err(expected), "{name}");
         println!("reject {name}: {expected:?}");
@@ -448,6 +457,8 @@ pub fn arguments(artifacts: &Artifacts) {
             world.rejects_fresh("reserved asset", PoolError::UnknownAsset, &spend, &action);
             let spend = world.proven(withdrawal, UNLISTED_ASSET, fee, &action);
             world.rejects_fresh("unlisted asset", PoolError::UnknownAsset, &spend, &action);
+            let spend = world.proven(withdrawal, asset + KoalaBear::ORDER_U32, fee, &action);
+            world.rejects_fresh("asset plus the field order", PoolError::UnknownAsset, &spend, &action);
             let spend = world.proven(FUNDS + 1, asset, fee, &action);
             world.rejects_fresh("withdrawal above held", PoolError::HeldExceeded, &spend, &action);
         }
@@ -477,6 +488,18 @@ pub fn arguments(artifacts: &Artifacts) {
     let spend = world.proven(WITHDRAWAL, ASSET_A, FEE, &action);
     world.rejects_fresh("withdrawal to the pool", PoolError::RecipientIsPool, &spend, &action);
     accounts(&world);
+    let order = world.order(&world.adapter, ASSET_A, ASSET_B, WITHDRAWAL);
+    let action = Action::Swap(Order {
+        asset_out: ASSET_B + KoalaBear::ORDER_U32,
+        ..order
+    });
+    let spend = world.proven(WITHDRAWAL, ASSET_A, FEE, &action);
+    world.rejects_fresh(
+        "bought asset plus the field order",
+        PoolError::UnknownAsset,
+        &spend,
+        &action,
+    );
 }
 
 fn accounts(world: &World) {
@@ -516,6 +539,34 @@ pub fn expiry(artifacts: &Artifacts) {
     }
 }
 
+fn asset_limit(world: &World) {
+    let client = world.client();
+    let set_count = |count: u32| {
+        world.env.as_contract(&world.pool, || {
+            world.env.storage().instance().set(&Key::AssetCount, &count);
+        });
+    };
+    let listed = client.asset_count();
+    let token = || {
+        let issuer = Address::generate(&world.env);
+        world.env.register_stellar_asset_contract_v2(issuer).address()
+    };
+    set_count(KoalaBear::ORDER_U32 - 2);
+    assert_eq!(
+        outcome(client.try_list_asset(&token()), |id| id),
+        Ok(KoalaBear::ORDER_U32 - 1)
+    );
+    for count in [KoalaBear::ORDER_U32 - 1, u32::MAX] {
+        set_count(count);
+        assert_eq!(
+            outcome(client.try_list_asset(&token()), |id| id),
+            Err(PoolError::AssetLimit)
+        );
+    }
+    set_count(listed);
+    println!("reject asset numbers at the field order: AssetLimit");
+}
+
 pub fn administration(artifacts: &Artifacts) {
     let world = funded(artifacts);
     let client = world.client();
@@ -541,6 +592,7 @@ pub fn administration(artifacts: &Artifacts) {
         Err(PoolError::TokenFailed)
     );
     assert_eq!(client.asset_count(), 3);
+    asset_limit(&world);
     client.set_deposits_paused(&true);
     client.set_swaps_paused(&true);
     env.set_auths(&[]);
