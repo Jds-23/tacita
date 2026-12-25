@@ -188,11 +188,15 @@ export class Waiting extends Error {
 
 export async function watchSpend(session: Session, { call, proofBytes, milliseconds }: Proved): Promise<Receipt> {
   const { nullifiers, commitments, expiry_ledger: expiryLedger } = call.spend;
-  const spends = (event: PublicEvent): boolean =>
+  const spendsOurs = (event: PublicEvent): boolean =>
     event.operation !== "deposit" && event.nullifiers.some((nullifier) => nullifiers.includes(nullifier));
-  const event = await watch(session, spends, expiryLedger);
-  const isOurs = event.operation !== "deposit" && commitments.every((commitment, position) => event.commitments[position] === commitment);
-  if (!isOurs) throw new NotLanded("These notes were spent by an earlier version of this transaction. Check your record before you try again.");
+  const holdsOurs = (event: PublicEvent): boolean =>
+    event.operation !== "deposit" && commitments.every((commitment, position) => event.commitments[position] === commitment);
+  const event = await watch(session, (entry) => holdsOurs(entry) || spendsOurs(entry), expiryLedger);
+  if (!holdsOurs(event)) throw new NotLanded("These notes were spent by another transaction. Check your record before you try again.");
+  if (!spendsOurs(event)) {
+    throw new Error("The pool holds the outputs of this transaction, but the event source reports other notes as spent. It was executed, do not make it again.");
+  }
   return { transaction: event.transaction, ledger: event.ledger, proof: { bytes: proofBytes, milliseconds: milliseconds.prove } };
 }
 

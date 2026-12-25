@@ -13,6 +13,9 @@ const LOOKUP_ATTEMPTS = 20;
 const LOOKUP_PAUSE = 1_500;
 const SEED_PATTERN = /pqseed1[a-z0-9]+/g;
 const MEMO = "lunch";
+const RESTORED = /This wallet was restored/;
+const RESTORE_ATTEMPTS = 40;
+const RESTORE_PAUSE = 30_000;
 
 const required = (name) => {
   const value = process.env[name];
@@ -87,6 +90,19 @@ async function spend(page, name, action, outcome) {
   return start;
 }
 
+async function waitUntilSpendable(page) {
+  for (let attempt = 0; attempt < RESTORE_ATTEMPTS; attempt += 1) {
+    await flows.quoteSwap(page, swapAmount);
+    await page.getByRole("button", { name: "Review", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    const answer = await dialog.getByRole("button", { name: "Prove and swap" }).or(dialog.getByText(RESTORED)).innerText({ timeout: LAND_TIMEOUT });
+    await dialog.getByRole("button", { name: "Close" }).click();
+    if (!RESTORED.test(answer)) return;
+    await new Promise((resolve) => setTimeout(resolve, RESTORE_PAUSE));
+  }
+  throw new Error("the restored wallet still may not spend");
+}
+
 async function run(browser) {
   const opened = performance.now();
   const alice = await openPage(browser);
@@ -95,6 +111,7 @@ async function run(browser) {
   const before = { XLM: await flows.balance(alice, "XLM"), TUSDC: await flows.balance(alice, "TUSDC") };
   console.log(`ok wallet restored and synced after ${seconds(opened)}: ${before.XLM} XLM, ${before.TUSDC} TUSDC`);
   await capture(alice, "wallet");
+  await waitUntilSpendable(alice);
 
   await flows.quoteSwap(alice, swapAmount);
   await capture(alice, "swap-form");

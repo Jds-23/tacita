@@ -145,6 +145,10 @@ export class World {
     return transaction;
   }
 
+  advance(ledgers: number): void {
+    this.#sequence += ledgers;
+  }
+
   #settle(transaction: string): void {
     this.#settled.set(transaction, { ledger: this.#sequence, isSuccess: true });
   }

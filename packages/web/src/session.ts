@@ -1,5 +1,5 @@
 import { eventsFromIndexer } from "./chain/indexer";
-import { eventsFromRpc, latestLedger, pause, poolState } from "./chain/stellar";
+import { eventsFromRpc, pause, poolState } from "./chain/stellar";
 import { Malformed, Refused, Unreachable, messageOf } from "./errors";
 import type { PoolEvent } from "./wasm/client_wasm.js";
 import { WalletWorker } from "./wallet/client";
@@ -133,7 +133,7 @@ export class Session {
       if (attempt === SYNC_ATTEMPTS / 2) source = "Stellar RPC";
       const known = this.#snapshot();
       const chain = await poolState();
-      const ledger = Math.max(chain.ledger, known.ledger, await latestLedger());
+      const ledger = Math.max(chain.ledger, known.ledger);
       let events: PoolEvent[] = [];
       if (chain.nextIndex !== known.nextIndex) {
         try {

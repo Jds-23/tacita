@@ -179,6 +179,8 @@ async function checkProduction(browser) {
   assert.equal(await flows.balance(alice, "XLM"), 60);
   report("a refused spend waits with its notes reserved, and the same proof lands later");
 
+  await checkUncertainSpends(alice, bob);
+
   await setOutage("relayer", true);
   await flows.amount(alice, "1");
   await alice.getByRole("button", { name: "Review", exact: true }).click();
@@ -209,6 +211,49 @@ async function checkProduction(browser) {
   await setOutage("indexer", false);
   report("missing chain history is reported");
   server.close();
+}
+
+async function fillWithdrawal(page, asset) {
+  await flows.pick(page, "Withdraw");
+  await page.getByRole("combobox").first().selectOption({ label: asset });
+  await flows.amount(page, "1");
+  await page.getByLabel("To Stellar account").fill(deployment.admin);
+}
+
+async function startWithdrawal(page) {
+  await fillWithdrawal(page, "XLM");
+  const dialog = await flows.review(page);
+  await dialog.getByRole("button", { name: "Prove and withdraw" }).click();
+  return dialog;
+}
+
+async function checkUncertainSpends(alice, bob) {
+  await setOutage("late", true);
+  const late = await startWithdrawal(bob);
+  await late.getByRole("heading", { name: /^Withdrawn/ }).waitFor({ timeout: 30_000 });
+  await late.getByRole("button", { name: "Done" }).click();
+  await setOutage("late", false);
+  report("a refused spend that lands just before it expires is not called expired");
+
+  await setOutage("submit", true);
+  const waiting = await startWithdrawal(alice);
+  await waiting.getByRole("heading", { name: "Waiting, not confirmed" }).waitFor({ timeout: 30_000 });
+  await waiting.getByRole("button", { name: "Close" }).click();
+  await fillWithdrawal(alice, "TUSDC");
+  await alice.getByRole("button", { name: "Review", exact: true }).click();
+  await alice.getByText("An earlier transaction was sent and may still land.").waitFor();
+  await alice.getByRole("button", { name: "Close" }).click();
+  await setOutage("submit", false);
+  await fetch(`${FIXTURE_URL}/expire`, { method: "POST" });
+  await alice.locator(".balances").getByText(/waiting until ledger/).waitFor({ state: "detached", timeout: 30_000 });
+  report("another spend waits until the earlier one can no longer land");
+
+  await setOutage("nullifiers", true);
+  const contradicted = await startWithdrawal(bob);
+  await bob.getByText("It was executed, do not make it again.").waitFor({ timeout: 30_000 });
+  await contradicted.getByRole("button", { name: "Close" }).click();
+  await setOutage("nullifiers", false);
+  report("a spend whose outputs are in the pool counts as executed whatever nullifiers the indexer names");
 }
 
 async function checkTestnet(browser) {
