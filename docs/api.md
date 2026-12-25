@@ -17,9 +17,9 @@ The types are in `crates/api`; `scripts/check-client` parses every example below
 }
 ```
 
-Codes: `malformed_request`, `unsupported_asset`, `fee_too_low`, `expired`, `unknown_root`, `nullifier_spent`, `duplicate_commitment`, `simulation_failed`, `rate_limited`, `out_of_range`, `unavailable`.
+Codes: `malformed_request`, `unsupported_asset`, `fee_too_low`, `expired`, `unknown_root`, `nullifier_spent`, `nullifier_pending`, `duplicate_commitment`, `simulation_failed`, `rate_limited`, `out_of_range`, `unavailable`.
 
-`duplicate_commitment` is retryable: the client syncs and builds the call again with another blinding.
+`nullifier_pending` means that another call with the same nullifier may still land; wait and sync. `duplicate_commitment` is retryable: the client syncs and builds the call again with another blinding.
 
 ## Relayer
 
@@ -150,7 +150,11 @@ Real envelopes are 1217 bytes and real proofs are far longer than in these examp
 }
 ```
 
-Answer as soon as the network accepts the transaction; the client follows it through RPC. Before paying, check that `relayer` is your account, `fee` covers your quote, `expiry_ledger` has not passed, and simulation succeeds. Sending the same call twice should return the same transaction.
+`transaction` means submitted, not confirmed: the network accepted that transaction, but it can still fail or expire. When the pool grows during submission, the relayer sends the same proof again in another transaction, so the hash can change. A client confirms a call from the pool's events, by its nullifiers and commitments, not from this hash. `unavailable` is not final either: the call may still land.
+
+Sending the same call again is safe at any time. While it is pending or after it has landed, the answer is the latest transaction; after it has failed or expired, the call is tried again. A different call with one of the same nullifiers gets `nullifier_pending` while the first may still land, `nullifier_spent` once the first has landed, and is accepted once the first has failed or expired. Neither error names the first call or its transaction.
+
+Before paying, check that `relayer` is your account, `fee` covers your quote, `expiry_ledger` has not passed, and simulation succeeds.
 
 ## Indexer
 
