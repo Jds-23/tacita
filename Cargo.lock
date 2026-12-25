@@ -392,11 +392,11 @@ dependencies = [
 name = "browser"
 version = "0.1.0"
 dependencies = [
- "fixture",
- "p3-uni-stark",
- "proof-system",
- "rand 0.10.1",
- "statement",
+ "getrandom 0.4.4",
+ "p3-field",
+ "prover",
+ "spec",
+ "wasm-bindgen",
 ]
 
 [[package]]

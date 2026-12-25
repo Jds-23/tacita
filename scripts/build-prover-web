@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+package=packages/prover-web
+version="$(cargo metadata --format-version 1 --locked | node -e '
+  let text = "";
+  process.stdin.on("data", (chunk) => (text += chunk)).on("end", () => {
+    console.log(JSON.parse(text).packages.find(({ name }) => name === "wasm-bindgen").version);
+  });')"
+tools="$PWD/target/tools"
+if [[ "$("$tools/bin/wasm-bindgen" --version 2>/dev/null)" != "wasm-bindgen $version" ]]; then
+  cargo install --quiet --locked --root "$tools" --target-dir target/tools-build --version "$version" wasm-bindgen-cli
+  rm -rf target/tools-build
+fi
+export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-C target-feature=+simd128"
+export CARGO_PROFILE_RELEASE_STRIP=debuginfo
+cargo build --release --package browser --target wasm32-unknown-unknown --locked
+"$tools/bin/wasm-bindgen" target/wasm32-unknown-unknown/release/browser.wasm --target web --remove-name-section --out-dir "$package/src/wasm"
+cd "$package"
+bun install --frozen-lockfile
+rm -rf dist
+bun run build
+mkdir -p dist/wasm
+cp src/wasm/* dist/wasm/

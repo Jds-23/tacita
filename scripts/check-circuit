@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+wasm=target/wasm32v1-none/contract/verifier.wasm
+output=target/circuit-check
+stellar contract build --package verifier --profile contract --locked
+cargo run --release --locked --package vectors | diff - vectors/spec.json
+cargo run --release --locked --package bench -- check "$wasm" vectors/spec.json
+if rg --quiet 'seed_pointer|StdRng|SeedableRng|SysRng' crates/prover crates/browser packages/prover-web/src --glob '!wasm'; then
+  echo "a wallet-facing crate handles generators" >&2
+  exit 1
+fi
+if cargo tree --locked --workspace --invert bench --depth 1 --prefix none | tail -n +2 | rg --quiet .; then
+  echo "a crate depends on the laboratory prover" >&2
+  exit 1
+fi
+cargo run --release --locked --package bench -- export "$output"
+scripts/build-prover-web
+node packages/prover-web/check/browser.mjs packages/prover-web/dist "$output"
+for name in spend transfer; do
+  cargo run --release --locked --package bench -- accept "$wasm" "$output/browser-$name.public.hex" "$output/browser-$name.proof.hex"
+done
+cargo fmt --package verifier --package statement --package proof-system --package prover --package browser --package bench --package fixture --check
