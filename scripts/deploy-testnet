@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+NETWORK=testnet
+PASSPHRASE="Test SDF Network ; September 2015"
+RPC_URL=https://soroban-testnet.stellar.org
+ROUTER=CCJUD55AG6W5HAI5LRVNKAE5WDP5XGZBUDS5WNTIVDU7O264UZZE7BRD
+ADMIN=pqswap-admin
+ISSUER=pqswap-issuer
+CODE=TUSDC
+DECIMALS=7
+TRUST_LIMIT=1000000000000000000
+MINTED=10000000000000
+LIQUIDITY_XLM=50000000000
+LIQUIDITY_TOKEN=20000000000
+FAR_DEADLINE=4000000000
+DEPLOYMENT=deployments/testnet.json
+ARTIFACTS=target/wasm32v1-none/contract
+
+recorded() {
+  [ -f "$DEPLOYMENT" ] && jq -r "$1 // empty" "$DEPLOYMENT" || true
+}
+wasm_hash() {
+  shasum -a 256 "$1" | cut -d' ' -f1
+}
+is_current() {
+  [ -n "$1" ] && [ "$(stellar contract info hash --id "$1" --network "$NETWORK" 2>/dev/null || true)" = "$2" ]
+}
+deploy() {
+  local wasm=$1
+  shift
+  stellar contract deploy --wasm "$wasm" --source-account "$ADMIN" --network "$NETWORK" -- "$@"
+}
+view() {
+  local contract=$1
+  shift
+  stellar contract invoke --id "$contract" --source-account "$ADMIN" --network "$NETWORK" --send=no -- "$@" | tr -d '"'
+}
+call() {
+  local contract=$1
+  shift
+  stellar contract invoke --id "$contract" --source-account "$ADMIN" --network "$NETWORK" --send=yes -- "$@"
+}
+
+for package in verifier adapter pool; do
+  stellar contract build --package "$package" --profile contract >/dev/null
+done
+cargo build --quiet --release --package contract-check
+for artifact in verifier adapter pool; do
+  target/release/contract-check refuse-stub "$ARTIFACTS/$artifact.wasm"
+done
+
+for identity in "$ADMIN" "$ISSUER"; do
+  stellar keys address "$identity" >/dev/null 2>&1 || stellar keys generate "$identity" --network "$NETWORK" --fund
+done
+admin=$(stellar keys address "$ADMIN")
+issuer=$(stellar keys address "$ISSUER")
+asset="$CODE:$issuer"
+native=$(stellar contract id asset --asset native --network "$NETWORK")
+token=$(stellar contract id asset --asset "$asset" --network "$NETWORK")
+if ! view "$token" decimals >/dev/null 2>&1; then
+  stellar contract asset deploy --asset "$asset" --source-account "$ISSUER" --network "$NETWORK" >/dev/null
+fi
+if ! view "$token" balance --id "$admin" >/dev/null 2>&1; then
+  stellar tx new change-trust --source-account "$ADMIN" --line "$asset" --limit "$TRUST_LIMIT" --network "$NETWORK" >/dev/null
+  stellar tx new payment --source-account "$ISSUER" --destination "$admin" --asset "$asset" --amount "$MINTED" --network "$NETWORK" >/dev/null
+fi
+
+pair=$(view "$ROUTER" router_pair_for --token_a "$native" --token_b "$token")
+if ! view "$pair" get_reserves >/dev/null 2>&1; then
+  call "$ROUTER" add_liquidity --token_a "$native" --token_b "$token" \
+    --amount_a_desired "$LIQUIDITY_XLM" --amount_b_desired "$LIQUIDITY_TOKEN" --amount_a_min 0 --amount_b_min 0 \
+    --to "$admin" --deadline "$FAR_DEADLINE" >/dev/null
+fi
+
+verifier_hash=$(wasm_hash "$ARTIFACTS/verifier.wasm")
+adapter_hash=$(wasm_hash "$ARTIFACTS/adapter.wasm")
+pool_hash=$(wasm_hash "$ARTIFACTS/pool.wasm")
+verifier=$(recorded .verifier)
+is_current "$verifier" "$verifier_hash" || verifier=$(deploy "$ARTIFACTS/verifier.wasm")
+adapter=$(recorded .adapter)
+if ! is_current "$adapter" "$adapter_hash" || [ "$(view "$adapter" router)" != "$ROUTER" ]; then
+  adapter=$(deploy "$ARTIFACTS/adapter.wasm" --router "$ROUTER")
+fi
+pool=$(recorded .pool)
+ledger=$(recorded .pool_ledger)
+if ! is_current "$pool" "$pool_hash" || [ "$(view "$pool" verifier)" != "$verifier" ]; then
+  ledger=$(stellar ledger latest --network "$NETWORK" --output json | jq -r .sequence)
+  pool=$(deploy "$ARTIFACTS/pool.wasm" --admin "$admin" --verifier "$verifier")
+fi
+[ "$(view "$pool" asset_count)" -ge 1 ] || call "$pool" list_asset --token "$native" >/dev/null
+[ "$(view "$pool" asset_count)" -ge 2 ] || call "$pool" list_asset --token "$token" >/dev/null
+[ "$(view "$pool" asset --id 1)" = "$native" ]
+[ "$(view "$pool" asset --id 2)" = "$token" ]
+[ "$adapter" = "$(recorded .adapter)" ] && [ "$pool" = "$(recorded .pool)" ] ||
+  call "$pool" set_adapter --adapter "$adapter" --is_allowed true >/dev/null
+
+mkdir -p "$(dirname "$DEPLOYMENT")"
+jq -n --arg network "$NETWORK" --arg passphrase "$PASSPHRASE" --arg rpc "$RPC_URL" \
+  --arg network_id "$(printf %s "$PASSPHRASE" | shasum -a 256 | cut -d' ' -f1)" \
+  --arg pool "$pool" --argjson ledger "$ledger" --arg verifier "$verifier" --arg adapter "$adapter" \
+  --arg router "$ROUTER" --arg pair "$pair" --arg admin "$admin" --arg issuer "$issuer" \
+  --arg native "$native" --arg token "$token" --arg code "$CODE" --argjson decimals "$DECIMALS" \
+  --arg pool_hash "$pool_hash" --arg verifier_hash "$verifier_hash" --arg adapter_hash "$adapter_hash" \
+  '{network: $network, network_passphrase: $passphrase, network_id: $network_id, rpc_url: $rpc,
+    pool: $pool, pool_ledger: $ledger, verifier: $verifier, adapter: $adapter, admin: $admin,
+    soroswap: {router: $router, pair: $pair},
+    assets: [{id: 1, code: "XLM", token: $native, decimals: $decimals},
+             {id: 2, code: $code, issuer: $issuer, token: $token, decimals: $decimals}],
+    wasm_hashes: {pool: $pool_hash, verifier: $verifier_hash, adapter: $adapter_hash}}' >"$DEPLOYMENT.tmp"
+mv "$DEPLOYMENT.tmp" "$DEPLOYMENT"
+cat "$DEPLOYMENT"

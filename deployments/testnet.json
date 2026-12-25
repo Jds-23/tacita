@@ -1,0 +1,35 @@
+{
+  "network": "testnet",
+  "network_passphrase": "Test SDF Network ; September 2015",
+  "network_id": "cee0302d59844d32bdca915c8203dd44b33fbb7edc19051ea37abedf28ecd472",
+  "rpc_url": "https://soroban-testnet.stellar.org",
+  "pool": "CCXWGUWU62C6GC2FGSOTQFKVL7MJTJS75M4Z7JO2C4ZLTADMAKN6ZNDL",
+  "pool_ledger": 6430810,
+  "verifier": "CDJOPOSO3VSWYCCXBSUGXR7DXPIPZNQ6ZKAXSDK3H262EERUDQ4JOKUO",
+  "adapter": "CBYABOQBKQTOYZW2OKEUDAHQNZ753O47XXUCGQFOR4NVD7ER5Y5NO5FP",
+  "admin": "GAPGFGDIRJHN46YLTJRPSJ543OXREHHSP4QRPFXVU5G4K7EJ6HUYNXOU",
+  "soroswap": {
+    "router": "CCJUD55AG6W5HAI5LRVNKAE5WDP5XGZBUDS5WNTIVDU7O264UZZE7BRD",
+    "pair": "CC2Z3B325VJ7TVP7MAFTPSHSO6CZSMGQYW3LZOYVUNV67PKT6YWX362A"
+  },
+  "assets": [
+    {
+      "id": 1,
+      "code": "XLM",
+      "token": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+      "decimals": 7
+    },
+    {
+      "id": 2,
+      "code": "TUSDC",
+      "issuer": "GC4WSRYAGQLPAWHP3DBN6DLPSBLRQNNSJN6V6X7OPQ4T2IBZ6VHYFEJL",
+      "token": "CAFJSWSHZ6S7XUEGX5RMNM7PKXIPCYUIA3O2UWH3BRK4QCFMF4BVN4UP",
+      "decimals": 7
+    }
+  ],
+  "wasm_hashes": {
+    "pool": "0c980d0cdb3b42b1458413a783c267699b436c25a9fcb99a18e5c694c802064a",
+    "verifier": "c3d172ffd690cd7eda5707d9f706d9e0f232d6f1d327fb1dd5d7dcfd685b49ac",
+    "adapter": "4676ff15f0f135ef5b43fb610493f887d1aa092c0fa63793a80a9da3492ad5fb"
+  }
+}
