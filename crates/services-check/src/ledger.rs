@@ -6,11 +6,12 @@ use serde_json::{Value, json};
 use services::deployment::TESTNET_PASSPHRASE;
 use services::rpc::xdr_limits;
 use services::xdr::{
-    AccountEntry, AccountEntryExt, AccountId, ChangeTrustAsset, ContractEvent, ContractEventBody,
-    HostFunction, InvokeHostFunctionOp, LedgerEntry, LedgerEntryData, LedgerEntryExt, LedgerKey, LedgerKeyAccount,
-    MuxedAccount, OperationBody, PublicKey, ReadXdr, ScVal, SequenceNumber, SorobanTransactionData, String32,
-    Thresholds, Transaction, TransactionEnvelope, TransactionExt, TransactionResult, TransactionResultExt,
-    TransactionResultResult, TrustLineAsset, TrustLineEntry, TrustLineEntryExt, WriteXdr,
+    AccountEntry, AccountEntryExt, AccountId, ChangeTrustAsset, ConfigSettingEntry, ContractEvent, ContractEventBody,
+    HostFunction, InvokeHostFunctionOp, InvokeHostFunctionResult, LedgerEntry, LedgerEntryData, LedgerEntryExt,
+    LedgerKey, LedgerKeyAccount, MuxedAccount, OperationBody, OperationResult, OperationResultTr, Preconditions,
+    PublicKey, ReadXdr, ScErrorType, ScVal, SequenceNumber, SorobanAuthorizationEntry, SorobanAuthorizedFunction,
+    SorobanTransactionData, String32, Thresholds, Transaction, TransactionEnvelope, TransactionExt, TransactionResult,
+    TransactionResultExt, TransactionResultResult, TrustLineAsset, TrustLineEntry, TrustLineEntryExt, WriteXdr,
 };
 use sha2::{Digest as _, Sha256};
 use soroban_env_host::budget::Budget;
@@ -18,8 +19,8 @@ use soroban_env_host::e2e_invoke::{
     RecordingInvocationAuthMode, TtlLedgerEntryMeta, entry_size_for_rent, extract_rent_changes, invoke_host_function,
 };
 use soroban_env_host::fees::{TransactionResources, compute_rent_fee, compute_transaction_resource_fee};
-use soroban_env_host::storage::{EntryWithLiveUntil, SnapshotSource};
-use soroban_env_host::{HostError, LedgerInfo};
+use soroban_env_host::storage::{EntryWithLiveUntil, SnapshotSource, Storage};
+use soroban_env_host::{Host, HostError, LedgerInfo, ModuleCache};
 use soroban_simulation::NetworkConfig;
 use soroban_simulation::simulation::{SimulationAdjustmentConfig, simulate_invoke_host_function_op};
 
@@ -32,6 +33,8 @@ const MAXIMUM_TRANSACTION_BYTES: usize = 132_096;
 const EVENT_LIMIT: usize = 10_000;
 const LEDGERS_PER_SCAN: u32 = 10_000;
 const FUNDED_STROOPS: i64 = 100_000_000_000;
+const STATE_BYTES: u64 = 8_310_000_000;
+const OTHER_PASSPHRASE: &str = "Public Global Stellar Network ; September 2015";
 
 type Entries = BTreeMap<LedgerKey, EntryWithLiveUntil>;
 
@@ -55,6 +58,74 @@ struct Applied {
     result: String,
 }
 
+struct Rejection {
+    outcome: InvokeHostFunctionResult,
+    reason: String,
+}
+
+impl Closed {
+    pub fn proof(&self) -> Option<&[u8]> {
+        let OperationBody::InvokeHostFunction(operation) = &self.transaction.operations.first()?.body else {
+            return None;
+        };
+        let HostFunction::InvokeContract(call) = &operation.host_function else {
+            return None;
+        };
+        match call.args.first()? {
+            ScVal::Map(Some(spend)) => match services::chain::field(spend, "proof")? {
+                ScVal::Bytes(proof) => Some(proof.as_slice()),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+impl From<String> for Rejection {
+    fn from(reason: String) -> Self {
+        Self {
+            outcome: InvokeHostFunctionResult::Trapped,
+            reason,
+        }
+    }
+}
+
+impl From<&str> for Rejection {
+    fn from(reason: &str) -> Self {
+        reason.to_owned().into()
+    }
+}
+
+impl From<HostError> for Rejection {
+    fn from(error: HostError) -> Self {
+        Self {
+            outcome: if error.error.is_type(ScErrorType::Budget) {
+                InvokeHostFunctionResult::ResourceLimitExceeded
+            } else {
+                InvokeHostFunctionResult::Trapped
+            },
+            reason: format!("{error:?}"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Authorization {
+    Honest,
+    Missing,
+    Repeated,
+    OtherArgument,
+    WholeCall,
+}
+
+#[derive(Clone)]
+pub struct Closed {
+    pub hash: String,
+    pub is_success: bool,
+    pub transaction: Transaction,
+    pub bytes: usize,
+}
+
 #[derive(Clone)]
 pub struct StoredEvent {
     pub ledger: u32,
@@ -76,13 +147,22 @@ pub struct Statistics {
 pub struct Ledger {
     entries: Rc<Entries>,
     settings: NetworkConfig,
+    modules: ModuleCache,
     pub sequence: u32,
     pub oldest: u32,
     pub is_closing: bool,
     pub events: Vec<StoredEvent>,
     pub statistics: Statistics,
-    pub extra_authorization: bool,
+    pub authorization: Authorization,
     pub other_root: Option<[u8; 32]>,
+    pub is_down: bool,
+    pub is_other_network: bool,
+    pub lost_replies: usize,
+    pub busy_replies: usize,
+    pub clock_offset: u64,
+    pub altered_event: Option<usize>,
+    pub closed: Vec<Closed>,
+    pub failures: Vec<String>,
     queue: VecDeque<Queued>,
     applied: HashMap<String, Applied>,
 }
@@ -136,39 +216,68 @@ fn result(fee: i64, outcome: TransactionResultResult) -> String {
     })
 }
 
+fn compiler(settings: &NetworkConfig) -> Host {
+    let budget = Budget::try_from_configs(
+        u64::MAX,
+        u64::MAX,
+        settings.cpu_cost_params.clone(),
+        settings.memory_cost_params.clone(),
+    );
+    Host::with_storage_and_budget(Storage::default(), budget.expect("compiler budget"))
+}
+
 impl Ledger {
     pub fn new(settings: &str) -> Self {
-        let encoded: Vec<String> = serde_json::from_str(settings).expect("network settings are a list");
-        let entries: Entries = encoded
-            .iter()
-            .map(|text| {
-                let data = LedgerEntryData::from_xdr_base64(text, xdr_limits()).expect("network setting");
+        let mut upgrade: Value = serde_json::from_str(settings).expect("network settings are JSON");
+        let mut settings: Vec<ConfigSettingEntry> =
+            serde_json::from_value(upgrade["updated_entry"].take()).expect("network settings are complete");
+        settings.push(ConfigSettingEntry::LiveSorobanStateSizeWindow(
+            vec![STATE_BYTES].try_into().expect("short window"),
+        ));
+        let entries: Entries = settings
+            .into_iter()
+            .map(|setting| {
+                let data = LedgerEntryData::ConfigSetting(setting);
                 (data.to_key(), (Rc::new(wrap(data, FIRST_LEDGER)), None))
             })
             .collect();
         let entries = Rc::new(entries);
         let settings =
             NetworkConfig::load_from_snapshot(&Snapshot(Rc::clone(&entries))).expect("network settings are complete");
+        let modules = ModuleCache::new(&compiler(&settings)).expect("module cache");
         Self {
             entries,
             settings,
+            modules,
             sequence: FIRST_LEDGER,
             oldest: FIRST_LEDGER - 1000,
             is_closing: true,
             events: Vec::new(),
             statistics: Statistics::default(),
-            extra_authorization: false,
+            authorization: Authorization::Honest,
             other_root: None,
+            is_down: false,
+            is_other_network: false,
+            lost_replies: 0,
+            busy_replies: 0,
+            clock_offset: 0,
+            altered_event: None,
+            closed: Vec::new(),
+            failures: Vec::new(),
             queue: VecDeque::new(),
             applied: HashMap::new(),
         }
     }
 
-    fn info(&self) -> LedgerInfo {
+    fn now(&self) -> u64 {
+        now() + self.clock_offset
+    }
+
+    fn info(&self, sequence: u32) -> LedgerInfo {
         let mut info = LedgerInfo {
             protocol_version: PROTOCOL,
-            sequence_number: self.sequence,
-            timestamp: now(),
+            sequence_number: sequence,
+            timestamp: self.now(),
             network_id: network(),
             base_reserve: BASE_RESERVE,
             ..LedgerInfo::default()
@@ -211,6 +320,22 @@ impl Ledger {
         );
     }
 
+    pub fn remove_account(&mut self, id: &AccountId) {
+        Rc::make_mut(&mut self.entries).remove(&account_key(id));
+    }
+
+    pub fn set_balance(&mut self, id: &AccountId, balance: i64) {
+        let mut account = self.account(id).expect("account exists");
+        account.balance = balance;
+        self.put(LedgerEntryData::Account(account), None);
+    }
+
+    pub fn skip_sequence(&mut self, id: &AccountId) {
+        let mut account = self.account(id).expect("account exists");
+        account.seq_num.0 += 1;
+        self.put(LedgerEntryData::Account(account), None);
+    }
+
     pub fn fund(&mut self, id: &AccountId) {
         self.create_account(id, FUNDED_STROOPS);
     }
@@ -220,7 +345,7 @@ impl Ledger {
             Rc::new(Snapshot(Rc::clone(&self.entries))),
             &self.settings,
             &SimulationAdjustmentConfig::no_adjustments(),
-            &self.info(),
+            &self.info(self.sequence + 1),
             function,
             RecordingInvocationAuthMode::recording(false, false),
             source,
@@ -229,6 +354,10 @@ impl Ledger {
         )
         .expect("mock network settings are valid");
         let value = outcome.invoke_result.map_err(|error| format!("{error:?}"))?;
+        if outcome.modified_entries.is_empty() {
+            return Ok(value);
+        }
+        self.sequence += 1;
         let live_until = self.sequence + SETUP_LIFETIME;
         let entries = Rc::make_mut(&mut self.entries);
         for change in outcome.modified_entries {
@@ -266,8 +395,17 @@ impl Ledger {
     }
 
     pub fn answer(&mut self, method: &str, params: &Value) -> Result<Value, (i64, String)> {
+        if self.is_down {
+            return Err((-32603, "down".into()));
+        }
+        let passphrase = if self.is_other_network {
+            OTHER_PASSPHRASE
+        } else {
+            TESTNET_PASSPHRASE
+        };
         match method {
-            "getNetwork" => Ok(json!({ "passphrase": TESTNET_PASSPHRASE, "protocolVersion": PROTOCOL })),
+            "getNetwork" => Ok(json!({ "passphrase": passphrase, "protocolVersion": PROTOCOL })),
+            "getLatestLedger" => Ok(json!({ "sequence": self.sequence, "protocolVersion": PROTOCOL })),
             "getHealth" => Ok(json!({
                 "status": "healthy", "latestLedger": self.sequence, "oldestLedger": self.oldest,
                 "ledgerRetentionWindow": self.sequence - self.oldest,
@@ -333,10 +471,7 @@ impl Ledger {
         };
         if first < self.oldest || first > self.sequence {
             let range = format!("{} - {}", self.oldest, self.sequence);
-            return Err((
-                -32600,
-                format!("startLedger must be within the ledger range: {range}"),
-            ));
+            return Err((-32600, format!("startLedger must be within the ledger range: {range}")));
         }
         let end = (self.sequence + 1).min(first.saturating_add(LEDGERS_PER_SCAN));
         let end = params["endLedger"].as_u64().map_or(end, |last| end.min(last as u32));
@@ -358,11 +493,48 @@ impl Ledger {
                 json!({
                     "type": "contract", "ledger": event.ledger, "contractId": event.contract,
                     "id": format!("{index}"), "txHash": event.transaction,
-                    "topic": event.topics.iter().map(encode).collect::<Vec<_>>(), "value": encode(&event.value),
+                    "topic": event.topics.iter().map(encode).collect::<Vec<_>>(),
+                    "value": encode(&self.altered_value(*index, &event.value)),
                 })
             })
             .collect();
         Ok(json!({ "events": events, "latestLedger": self.sequence, "oldestLedger": self.oldest, "cursor": cursor }))
+    }
+
+    fn altered_value(&self, index: usize, value: &ScVal) -> ScVal {
+        let (ScVal::Map(Some(map)), true) = (value, self.altered_event == Some(index)) else {
+            return value.clone();
+        };
+        let fields = map.iter().cloned().map(|mut field| {
+            if let ScVal::U64(amount) = &mut field.val {
+                *amount += 1;
+            }
+            field
+        });
+        let fields: Vec<_> = fields.collect();
+        ScVal::Map(Some(services::xdr::ScMap(fields.try_into().expect("same size"))))
+    }
+
+    fn altered_authorization(&self, honest: &[SorobanAuthorizationEntry], call: &HostFunction) -> Vec<String> {
+        let mut entries = honest.to_vec();
+        let first = entries.first().cloned();
+        let root = entries.first_mut().map(|entry| &mut entry.root_invocation.function);
+        match (self.authorization, root) {
+            (Authorization::Missing, _) => entries.clear(),
+            (Authorization::Repeated, _) => entries.extend(first),
+            (Authorization::OtherArgument, Some(SorobanAuthorizedFunction::ContractFn(root))) => {
+                root.args = vec![ScVal::Bytes(vec![7; 32].try_into().expect("short"))]
+                    .try_into()
+                    .expect("short");
+            }
+            (Authorization::WholeCall, Some(SorobanAuthorizedFunction::ContractFn(root))) => {
+                if let HostFunction::InvokeContract(call) = call {
+                    root.args = call.args.clone();
+                }
+            }
+            _ => {}
+        }
+        entries.iter().map(encode).collect()
     }
 
     fn decode_transaction(params: &Value) -> Result<(TransactionEnvelope, Transaction), (i64, String)> {
@@ -392,7 +564,7 @@ impl Ledger {
             Rc::new(Snapshot(Rc::clone(&self.entries))),
             &self.settings,
             &SimulationAdjustmentConfig::default_adjustment(),
-            &self.info(),
+            &self.info(self.sequence),
             invocation.host_function.clone(),
             RecordingInvocationAuthMode::recording(true, false),
             &source,
@@ -405,10 +577,7 @@ impl Ledger {
             Err(error) => return Ok(json!({ "error": format!("{error:?}"), "latestLedger": self.sequence })),
         };
         let data = outcome.transaction_data.ok_or((-32603, "no resources".to_owned()))?;
-        let mut authorizations: Vec<_> = outcome.auth.iter().map(encode).collect();
-        if self.extra_authorization {
-            authorizations.extend(authorizations.first().cloned());
-        }
+        let authorizations = self.altered_authorization(&outcome.auth, &invocation.host_function);
         Ok(json!({
             "transactionData": encode(&data), "minResourceFee": data.resource_fee.to_string(),
             "results": [{ "auth": authorizations, "xdr": encode(&value) }],
@@ -431,7 +600,8 @@ impl Ledger {
             return Ok(status("DUPLICATE", None));
         }
         let source = account_id(&transaction.source_account);
-        if self.queue.iter().any(|queued| queued.source == source) {
+        if self.busy_replies > 0 || self.queue.iter().any(|queued| queued.source == source) {
+            self.busy_replies = self.busy_replies.saturating_sub(1);
             let reply = status("TRY_AGAIN_LATER", None);
             self.statistics.busy += 1;
             return Ok(reply);
@@ -447,6 +617,10 @@ impl Ledger {
             source,
             transaction,
         });
+        if self.lost_replies > 0 {
+            self.lost_replies -= 1;
+            return Err((-32603, "lost".into()));
+        }
         Ok(reply)
     }
 
@@ -491,22 +665,18 @@ impl Ledger {
         if !is_signed || inner.signatures.len() != signers.len() {
             return Some(TransactionResultResult::TxBadAuth);
         }
-        self.is_late(transaction).then_some(TransactionResultResult::TxTooLate)
+        self.is_late(transaction, self.sequence + 1)
+            .then_some(TransactionResultResult::TxTooLate)
     }
 
-    fn is_late(&self, transaction: &Transaction) -> bool {
-        let services::xdr::Preconditions::V2(conditions) = &transaction.cond else {
-            return true;
+    fn is_late(&self, transaction: &Transaction, ledger: u32) -> bool {
+        let (time, bounds) = match &transaction.cond {
+            Preconditions::None => (None, None),
+            Preconditions::Time(time) => (Some(time), None),
+            Preconditions::V2(conditions) => (conditions.time_bounds.as_ref(), conditions.ledger_bounds.as_ref()),
         };
-        let is_past_time = conditions
-            .time_bounds
-            .as_ref()
-            .is_none_or(|bounds| bounds.max_time.0 < now());
-        let is_past_ledger = conditions
-            .ledger_bounds
-            .as_ref()
-            .is_some_and(|bounds| bounds.max_ledger <= self.sequence + 1);
-        is_past_time || is_past_ledger
+        let is_past_time = time.is_some_and(|time| time.max_time.0 < self.now());
+        is_past_time || bounds.is_some_and(|bounds| bounds.max_ledger <= ledger)
     }
 
     fn get_transaction(&self, params: &Value) -> Result<Value, (i64, String)> {
@@ -516,7 +686,7 @@ impl Ledger {
             "status": found.map_or("NOT_FOUND", |applied| if applied.is_success { "SUCCESS" } else { "FAILED" }),
             "ledger": found.map_or(0, |applied| applied.ledger),
             "resultXdr": found.map(|applied| applied.result.clone()),
-            "latestLedger": self.sequence, "latestLedgerCloseTime": now().to_string(),
+            "latestLedger": self.sequence, "latestLedgerCloseTime": self.now().to_string(),
         }))
     }
 
@@ -533,7 +703,7 @@ impl Ledger {
                 return;
             }
             instructions += declared;
-            if !self.is_late(&queued.transaction) {
+            if !self.is_late(&queued.transaction, self.sequence) {
                 self.apply(&queued);
             }
         }
@@ -549,11 +719,13 @@ impl Ledger {
         let outcome = self.execute(queued);
         let (is_success, detail) = match outcome {
             Ok(()) => (true, TransactionResultResult::TxSuccess(Default::default())),
-            Err(reason) => {
-                println!("mock transaction failed: {reason}");
+            Err(Rejection { outcome, reason }) => {
+                self.failures.push(reason);
                 self.entries = before;
                 self.events.truncate(events);
-                (false, TransactionResultResult::TxFailed(Default::default()))
+                let operation = OperationResult::OpInner(OperationResultTr::InvokeHostFunction(outcome));
+                let operations = vec![operation].try_into().expect("one result");
+                (false, TransactionResultResult::TxFailed(operations))
             }
         };
         if is_success {
@@ -561,6 +733,12 @@ impl Ledger {
         } else {
             self.statistics.failed += 1;
         }
+        self.closed.push(Closed {
+            hash: queued.hash.clone(),
+            is_success,
+            transaction: queued.transaction.clone(),
+            bytes: bytes(&queued.transaction).len(),
+        });
         self.applied.insert(
             queued.hash.clone(),
             Applied {
@@ -571,9 +749,12 @@ impl Ledger {
         );
     }
 
-    fn execute(&mut self, queued: &Queued) -> Result<(), String> {
+    fn execute(&mut self, queued: &Queued) -> Result<(), Rejection> {
         for operation in queued.transaction.operations.iter() {
-            let source = operation.source_account.as_ref().map_or(queued.source.clone(), account_id);
+            let source = operation
+                .source_account
+                .as_ref()
+                .map_or(queued.source.clone(), account_id);
             match &operation.body {
                 OperationBody::CreateAccount(create) => {
                     self.move_native(&source, -create.starting_balance)?;
@@ -634,24 +815,31 @@ impl Ledger {
         invocation: &InvokeHostFunctionOp,
         data: &SorobanTransactionData,
         queued: &Queued,
-    ) -> Result<(), String> {
-        let describe = |error: HostError| format!("{error:?}");
+    ) -> Result<(), Rejection> {
         let budget = Budget::try_from_configs(
             u64::from(data.resources.instructions),
             u64::from(self.settings.tx_memory_limit),
             self.settings.cpu_cost_params.clone(),
             self.settings.memory_cost_params.clone(),
-        )
-        .map_err(describe)?;
+        )?;
         let footprint = &data.resources.footprint;
         let keys = footprint.read_only.iter().chain(footprint.read_write.iter());
         let mut loaded = Vec::new();
         for key in keys {
+            if let Some((entry, _)) = self.entries.get(key)
+                && let LedgerEntryData::ContractCode(contract) = &entry.data
+                && !self.modules.contains_module(&contract.hash)?
+            {
+                self.modules.parse_and_cache_module_simple(
+                    &compiler(&self.settings),
+                    PROTOCOL,
+                    contract.code.as_slice(),
+                )?;
+            }
             loaded.push(match self.entries.get(key) {
                 Some((entry, live_until)) => {
                     let encoded = bytes(entry.as_ref());
-                    let size =
-                        entry_size_for_rent(&Budget::default(), entry, encoded.len() as u32).map_err(describe)?;
+                    let size = entry_size_for_rent(&Budget::default(), entry, encoded.len() as u32)?;
                     let lifetime = live_until.map(|live_until_ledger| TtlLedgerEntryMeta {
                         live_until_ledger,
                         entry_size_for_rent: size,
@@ -669,15 +857,14 @@ impl Ledger {
             &[],
             bytes(source),
             invocation.auth.iter().map(bytes).collect::<Vec<_>>().into_iter(),
-            self.info(),
+            self.info(self.sequence),
             loaded.into_iter(),
             vec![0; 32],
             &mut Vec::new(),
             None,
-            None,
-        )
-        .map_err(describe)?;
-        let value = outcome.encoded_invoke_result.map_err(describe)?;
+            Some(self.modules.clone()),
+        )?;
+        let value = outcome.encoded_invoke_result?;
         let written: usize = outcome
             .ledger_changes
             .iter()
@@ -686,7 +873,10 @@ impl Ledger {
             .map(Vec::len)
             .sum();
         if written > data.resources.write_bytes as usize {
-            return Err(format!("wrote {written} of {} bytes", data.resources.write_bytes));
+            return Err(Rejection {
+                outcome: InvokeHostFunctionResult::ResourceLimitExceeded,
+                reason: format!("wrote {written} of {} bytes", data.resources.write_bytes),
+            });
         }
         let event_bytes: usize = outcome.encoded_contract_events.iter().map(Vec::len).sum::<usize>() + value.len();
         let resources = TransactionResources {
@@ -705,10 +895,13 @@ impl Ledger {
             self.sequence,
         );
         if fixed + refundable + rent > data.resource_fee {
-            return Err(format!(
-                "resource fee {} is below {fixed} + {refundable} + {rent}",
-                data.resource_fee
-            ));
+            return Err(Rejection {
+                outcome: InvokeHostFunctionResult::InsufficientRefundableFee,
+                reason: format!(
+                    "resource fee {} is below {fixed} + {refundable} + {rent}",
+                    data.resource_fee
+                ),
+            });
         }
         for change in outcome.ledger_changes {
             let key = LedgerKey::from_xdr(&change.encoded_key, xdr_limits()).map_err(|error| error.to_string())?;
