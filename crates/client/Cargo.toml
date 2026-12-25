@@ -1,0 +1,21 @@
+[package]
+name = "client"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+api = { path = "../api" }
+spec = { path = "../spec" }
+p3-field = { workspace = true }
+p3-koala-bear = { workspace = true }
+base64 = "=0.22.1"
+bech32 = "=0.12.0"
+hkdf = "=0.13.0"
+hpke = { version = "=0.15.3", default-features = false, features = ["alloc", "chacha", "x25519", "mlkem"] }
+rand_core = "=0.10.1"
+serde = { version = "1", features = ["derive"] }
+sha2 = "=0.11.3"
+sha3 = "=0.12.0"
+stellar-strkey = "=1.0.0"
+zeroize = "=1.9.2"

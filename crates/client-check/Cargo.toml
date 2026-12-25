@@ -1,0 +1,18 @@
+[package]
+name = "client-check"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+api = { path = "../api" }
+client = { path = "../client" }
+spec = { path = "../spec" }
+hpke = { version = "=0.15.3", default-features = false, features = ["alloc", "chacha", "x25519", "mlkem"] }
+ml-kem = { version = "=0.3.8", features = ["hazmat", "zeroize"] }
+x-wing = { version = "=0.1.1", features = ["hazmat", "zeroize"] }
+p3-field = { workspace = true }
+p3-koala-bear = { workspace = true }
+rand = { workspace = true }
+serde_json = "1"
+sha3 = "=0.12.0"

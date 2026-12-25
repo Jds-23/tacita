@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+cargo run --release --package client-check -- vectors
+cargo build --package client --target wasm32-unknown-unknown
+cargo fmt --package api --package client --package client-check --check
