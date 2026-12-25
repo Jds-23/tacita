@@ -2,6 +2,14 @@
 
 `packages/web` is a static page. The wallet and prover run as WASM in a web worker, and every wallet call goes through `src/wallet/worker.ts`.
 
+## Demo
+
+```sh
+scripts/demo
+```
+
+One command builds and starts the indexer, the relayer and the web app on Stellar testnet and prints the page address. The first run creates a relayer account in `.services` and funds it through friendbot. Ctrl-C stops what the command started. Services that already answer on the ports are used and left running. `DEMO_INDEXER_PORT`, `DEMO_RELAYER_PORT` and `DEMO_WEB_PORT` change the ports, 8701, 8702 and 4173 by default. Logs go to `.services`.
+
 ## Run
 
 ```sh
@@ -28,3 +36,5 @@ bun run build
 ## Check
 
 `scripts/check-web` runs the typecheck, production build and browser flows with real proofs. `--testnet` adds a read-only pass against the live pool. Screenshots go to `target/web-screenshots`.
+
+`scripts/web-live` makes a real swap, private transfer and withdrawal on testnet in headless Chrome, against a running `scripts/demo`, and confirms each on Horizon and Stellar RPC. It spends test funds, so run it by hand. `WEB_LIVE_SEED_FILE` is a file with the seed of a wallet that has at least 10 XLM in the pool, `WEB_LIVE_PAYEE` the Stellar address that receives the withdrawal. Screenshots go to `target/live-screenshots`.
