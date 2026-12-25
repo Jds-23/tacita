@@ -130,6 +130,9 @@ async fn main() {
         timed("outage indexer", async {
             outage::check_indexer(&mut site("outage-indexer", STUB).await).await
         }),
+        timed("outage faucet", async {
+            outage::check_faucet(&mut site("outage-faucet", STUB).await).await
+        }),
         timed("faucet", async { faucet::check(&site("faucet", STUB).await).await }),
         timed("wallet", async { wallet::check(&site("wallet", REAL).await).await }),
     );

@@ -765,7 +765,10 @@ impl Ledger {
                 return;
             }
             instructions += declared;
-            if !self.is_late(&queued.transaction, self.sequence) {
+            let is_next = self
+                .account(&queued.source)
+                .is_some_and(|account| account.seq_num.0 + 1 == queued.transaction.seq_num.0);
+            if is_next && !self.is_late(&queued.transaction, self.sequence) {
                 self.apply(&queued);
             }
         }

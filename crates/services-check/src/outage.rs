@@ -5,12 +5,15 @@ use api::encoding::encode_hex;
 use services::deployment::TESTNET_PASSPHRASE;
 use services::rpc::Rpc;
 
+use crate::faucet::{self, ask, deposits_of, paid};
 use crate::front::{Fault, Front};
 use crate::http::submit;
 use crate::indexer::{AMOUNT, add_noise, check_served, status, wait_log, wait_synced};
 use crate::process::Service;
-use crate::relayer::{NOTE, SPEND, Setup, closed_count, land, sent, wait_idle, wait_landed, withdraw_terms};
-use crate::world::{RPC_KEY, Site, XLM};
+use crate::relayer::{
+    NOTE, SPEND, Setup, closed_count, land, sent, wait_closed, wait_idle, wait_landed, wait_sent, withdraw_terms,
+};
+use crate::world::{RPC_KEY, Site, XLM, random_digest};
 
 const SERVERS: usize = 3;
 const FAR_BEHIND: u32 = 50;
@@ -287,4 +290,106 @@ pub async fn check_indexer(site: &mut Site) {
     assert_eq!(events.len(), 7, "events were lost");
     assert!(!service.log().contains("without_events 1"));
     service.kill().await;
+}
+
+async fn pay_once(site: &Site, service: &Service, fronts: &[Front], fault: Fault, is_first_only: bool) {
+    let inner = random_digest();
+    let (before, start) = (sent(site).await, closed_count(site).await);
+    if is_first_only {
+        fronts[0].set(fault);
+    } else {
+        set_all(fronts, fault);
+    }
+    let url = service.url.clone();
+    let asked = tokio::spawn(async move { ask(&url, &inner).await });
+    wait_sent(site, before + 1).await;
+    tokio::time::sleep(QUIET_PERIOD).await;
+    if !is_first_only {
+        set_all(fronts, Fault::None);
+    }
+    let transaction = asked.await.expect("request ends").expect("the deposit is submitted");
+    wait_closed(site, start + 1).await;
+    tokio::time::sleep(QUIET_PERIOD).await;
+    assert_eq!(ask(&service.url, &inner).await, Ok(transaction), "{fault:?}");
+    assert_eq!(sent(site).await, before + 1, "{fault:?}: another deposit was sent");
+    assert_eq!(closed_count(site).await, start + 1, "{fault:?}");
+    assert_eq!(deposits_of(site, &inner).await, 1, "{fault:?}");
+}
+
+async fn restart_faucet(site: &Site, fronts: &[Front], service: Service, setup: &faucet::Setup) -> Service {
+    service.kill().await;
+    set_all(fronts, Fault::None);
+    setup.start(site).await
+}
+
+pub async fn check_faucet(site: &mut Site) {
+    let fronts = add_servers(site).await;
+    fronts[0].set(Fault::Unreachable);
+    fronts[1].set(Fault::Behind(SLIGHTLY_BEHIND));
+    let setup = faucet::Setup::new(site, "outage", |_| {});
+    let mut service = setup.start(site).await;
+    assert!(fronts[1].work() > 0 && fronts[2].work() == 0);
+    service = restart_faucet(site, &fronts, service, &setup).await;
+    let (before, start) = (sent(site).await, closed_count(site).await);
+    let inners = [random_digest(), random_digest()];
+    paid(site, &service, &inners[0]).await;
+    wait_log(&service, "deposit Succeeded").await;
+    fronts[1].set(Fault::Behind(SLIGHTLY_BEHIND));
+    fronts[0].set(Fault::Unreachable);
+    paid(site, &service, &inners[1]).await;
+    assert_eq!(
+        sent(site).await,
+        before + inners.len(),
+        "a deposit used an old sequence number"
+    );
+    assert_eq!(closed_count(site).await, start + inners.len());
+    for inner in &inners {
+        assert_eq!(deposits_of(site, inner).await, 1);
+    }
+    assert_eq!(site.mock.run(|ledger| ledger.fundings).await, 1);
+
+    for (fault, is_first_only) in [
+        (Fault::LosesSends, true),
+        (Fault::LosesSends, false),
+        (Fault::DiesAfterSend, true),
+        (Fault::ForgetsTransactions { claims_history: true }, true),
+    ] {
+        service = restart_faucet(site, &fronts, service, &setup).await;
+        pay_once(site, &service, &fronts, fault, is_first_only).await;
+    }
+
+    for fault in [Fault::LosesSends, Fault::DiesAfterSend] {
+        service = restart_faucet(site, &fronts, service, &setup).await;
+        let inner = random_digest();
+        let (before, start) = (sent(site).await, closed_count(site).await);
+        site.pause().await;
+        fronts[0].set(fault);
+        let url = service.url.clone();
+        let asked = tokio::spawn(async move { ask(&url, &inner).await });
+        wait_sent(site, before + 1).await;
+        asked.abort();
+        service.kill().await;
+        fronts[0].set(Fault::Unreachable);
+        service = setup.start(site).await;
+        assert!(service.log().contains("resumed 1 unfinished deposits"));
+        site.resume().await;
+        wait_closed(site, start + 1).await;
+        ask(&service.url, &inner).await.expect("the deposit is known");
+        assert_eq!(
+            sent(site).await,
+            before + 1,
+            "{fault:?}: a restart sent another deposit"
+        );
+        assert_eq!(deposits_of(site, &inner).await, 1, "{fault:?}");
+    }
+
+    service = restart_faucet(site, &fronts, service, &setup).await;
+    let (before, inner) = (sent(site).await, random_digest());
+    set_all(&fronts, Fault::Unreachable);
+    assert_eq!(ask(&service.url, &inner).await, Err(ErrorCode::Unavailable));
+    fronts[2].set(Fault::None);
+    paid(site, &service, &inner).await;
+    assert_eq!(sent(site).await, before + 1);
+    assert_eq!(deposits_of(site, &inner).await, 1);
+    assert!(service.terminate().await.success());
 }

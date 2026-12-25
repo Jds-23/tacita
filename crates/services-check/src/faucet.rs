@@ -26,7 +26,7 @@ const EXPIRED_OFFSET: u64 = 1_000;
 const WAIT_LIMIT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(20);
 
-struct Setup {
+pub struct Setup {
     secret_file: PathBuf,
     policy_file: PathBuf,
     journal_file: PathBuf,
@@ -34,7 +34,7 @@ struct Setup {
 }
 
 impl Setup {
-    fn new(site: &Site, name: &str, change: impl FnOnce(&mut Value)) -> Self {
+    pub fn new(site: &Site, name: &str, change: impl FnOnce(&mut Value)) -> Self {
         let text = std::fs::read_to_string(SHIPPED_POLICY).expect("shipped faucet policy");
         let mut policy: Value = serde_json::from_str(&text).expect("shipped faucet policy is JSON");
         policy["requests_per_minute"] = json!({ "client": 1000, "total": 1000 });
@@ -67,7 +67,7 @@ impl Setup {
         Service::try_start(&binary("faucet"), &site.log_path("faucet"), &environment).await
     }
 
-    async fn start(&self, site: &Site) -> Service {
+    pub async fn start(&self, site: &Site) -> Service {
         let service = self
             .try_start(site)
             .await
@@ -84,7 +84,7 @@ fn body(inner: &Hex32) -> String {
     json!({ "asset": XLM, "inner": inner }).to_string()
 }
 
-async fn ask(service: &str, inner: &Hex32) -> Result<Hex32, ErrorCode> {
+pub async fn ask(service: &str, inner: &Hex32) -> Result<Hex32, ErrorCode> {
     let answer: Result<FaucetResponse, _> = post(service, FAUCET_PATH, body(inner)).await.answer();
     answer.map(|answer| answer.transaction)
 }
@@ -101,7 +101,7 @@ async fn account(service: &Service) -> AccountId {
     }
 }
 
-async fn paid(site: &Site, service: &Service, inner: &Hex32) -> Hex32 {
+pub async fn paid(site: &Site, service: &Service, inner: &Hex32) -> Hex32 {
     let count = closed_count(site).await;
     let transaction = ask(&service.url, inner)
         .await
@@ -110,7 +110,7 @@ async fn paid(site: &Site, service: &Service, inner: &Hex32) -> Hex32 {
     transaction
 }
 
-async fn deposits_of(site: &Site, inner: &Hex32) -> usize {
+pub async fn deposits_of(site: &Site, inner: &Hex32) -> usize {
     let (pool, inner) = (site.pool.clone(), inner.0);
     site.mock
         .run(move |ledger| {
