@@ -3310,6 +3310,7 @@ dependencies = [
  "anyhow",
  "api",
  "client",
+ "client-prover",
  "p3-field",
  "rand 0.10.1",
  "serde",

@@ -7,6 +7,7 @@ publish = false
 [dependencies]
 api = { path = "../api" }
 client = { path = "../client" }
+client-prover = { path = "../client-prover" }
 spec = { path = "../spec" }
 p3-field = { workspace = true }
 anyhow = "1"

@@ -1,5 +1,4 @@
 mod chain;
-mod prover;
 mod values;
 
 use std::path::Path;
@@ -13,6 +12,7 @@ use client::history::memo_from_text;
 use client::keys::{Keys, Seed, SpendKey};
 use client::request::{SwapOrder, Terms};
 use client::wallet::{Batch, Wallet};
+use client_prover::SpendProver;
 use rand::TryRng;
 use rand::rngs::SysRng;
 use serde::Deserialize;
@@ -21,7 +21,6 @@ use sha2::{Digest as _, Sha256};
 use stellar_xdr::ScVal;
 
 use crate::chain::{Account, Call, Chain};
-use crate::prover::SpendProver;
 use crate::values::{account, approval, arguments, bytes, event, function, list, wide};
 
 const USER: &str = "pqswap-user";
@@ -274,7 +273,7 @@ impl Session {
             .wallet
             .prepare_swap(&person.spend, (XLM, amount), &order, &terms)
             .map_err(|error| anyhow!("{error}"))?;
-        unproven.prove(&SpendProver)
+        Ok(unproven.prove(&SpendProver)?)
     }
 
     fn is_unspent(&self, call: &SpendCall) -> Result<()> {
