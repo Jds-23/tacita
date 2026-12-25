@@ -11,6 +11,7 @@ use client::keys::{Keys, SEED_BYTES, Seed, SpendKey, ViewingKey};
 use client::request::RequestError;
 use client::select::Selection;
 use client::wallet::{Batch, Pending};
+use client_prover::SpendProver;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use wasm_bindgen::prelude::*;
@@ -82,6 +83,11 @@ impl UnprovenSpend {
     #[wasm_bindgen(js_name = callWithoutProof, unchecked_return_type = "SpendCall")]
     pub fn call_without_proof(&self) -> Result<JsValue, Failure> {
         write::<SpendCall>(self.inner.call_without_proof())
+    }
+
+    #[wasm_bindgen(unchecked_return_type = "SpendCall")]
+    pub fn prove(self) -> Result<JsValue, Failure> {
+        write(&self.inner.prove(&SpendProver)?)
     }
 }
 

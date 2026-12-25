@@ -84,6 +84,7 @@ export interface Balance {
 export interface Pending {
   notes: [Hex, number][];
   deposits: [number, number][];
+  used_first: Hex[];
 }
 
 export interface Terms {

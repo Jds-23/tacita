@@ -48,6 +48,12 @@ wallet.releaseNotes(withdraw.spend.nullifiers);
 assert.equal(wallet.pending.notes.length, 0);
 assert.equal(wallet.prepareDeposit(1, "5").counter, 3);
 
+const start = performance.now();
+const proved = wallet.prepareTransfer(fixture.receiver, 1, units, "memo", terms).prove();
+const milliseconds = Math.round(performance.now() - start);
+assert.ok(proved.spend.proof.length > 0);
+assert.equal(proved.spend.root, fixture.batch.root);
+
 const watcher = wasm.Wallet.fromViewingKey(fixture.config, fixture.viewing_key);
 watcher.apply(fixture.batch);
 assert.deepEqual(watcher.balances(), fixture.balances);
@@ -59,4 +65,4 @@ fails(() => wasm.Wallet.fromSeed(fixture.config, "pqseed1"));
 fails(() => wasm.Wallet.fromSeed({}, fixture.seed));
 fails(() => wasm.addressId("AAAA"));
 assert.notEqual(wasm.generateSeed(), wasm.generateSeed());
-console.log("ok wasm client");
+console.log(`ok wasm client, one proof of ${proved.spend.proof.length / 2} bytes in ${milliseconds} ms`);

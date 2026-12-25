@@ -4,6 +4,8 @@ cd "$(dirname "$0")/.."
 output=target/client-wasm
 mkdir -p "$output"
 cargo run --release --package client-check -- vectors "$output/fixture.json"
+scripts/build-client-web nodejs "$output/node"
+node scripts/client-wasm.mjs "$output/node/client_wasm.js" "$output/fixture.json"
 cargo build --release --package client-wasm --target wasm32-unknown-unknown
 wasm-bindgen --target nodejs --out-dir "$output/node" target/wasm32-unknown-unknown/release/client_wasm.wasm
 node scripts/client-wasm.mjs "$output/node/client_wasm.js" "$output/fixture.json"
@@ -14,4 +16,4 @@ if [[ "$dependencies" == *client-check* ]]; then
   exit 1
 fi
 node scripts/client-cli.mjs target/release/pqswap deployments/testnet.json
-cargo fmt --package api --package client --package client-check --package client-wasm --package cli --check
+cargo fmt --package client-prover --package api --package client --package client-check --package client-wasm --package cli --check

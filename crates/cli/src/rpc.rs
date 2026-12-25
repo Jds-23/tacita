@@ -10,7 +10,7 @@ use sha2::{Digest as _, Sha256};
 use stellar_xdr::{
     AccountId, DecoratedSignature, Hash, HostFunction, InvokeContractArgs, InvokeHostFunctionOp, LedgerEntryData,
     LedgerKey, LedgerKeyAccount, Limits, Memo, MuxedAccount, Operation, OperationBody, Preconditions, PublicKey,
-    ReadXdr, ScSymbol, ScVal, SequenceNumber, Signature, SignatureHint, SorobanAuthorizationEntry,
+    ReadXdr, ScBytes, ScSymbol, ScVal, SequenceNumber, Signature, SignatureHint, SorobanAuthorizationEntry,
     SorobanAuthorizedFunction, SorobanCredentials, SorobanTransactionData, TimeBounds, TimePoint, Transaction,
     TransactionEnvelope, TransactionExt, TransactionResult, TransactionSignaturePayload,
     TransactionSignaturePayloadTaggedTransaction, TransactionV1Envelope, Uint256, VecM, WriteXdr,
@@ -199,7 +199,7 @@ impl Rpc {
         })
     }
 
-    pub fn submit(&self, key: &SigningKey, simulated: Simulated) -> Result<Receipt> {
+    pub fn submit(&self, key: &SigningKey, simulated: Simulated, approval: Option<[u8; 32]>) -> Result<Receipt> {
         let Simulated {
             raw, mut transaction, ..
         } = simulated;
@@ -219,7 +219,7 @@ impl Rpc {
         let OperationBody::InvokeHostFunction(invocation) = &mut operation.body else {
             bail!("expected a contract call");
         };
-        invocation.auth = authorizations(&raw, &invocation.host_function)?;
+        invocation.auth = authorizations(&raw, &invocation.host_function, approval)?;
         transaction.operations = operations.try_into()?;
         let instructions = data.resources.instructions;
         transaction.ext = TransactionExt::V1(data);
@@ -285,10 +285,18 @@ fn envelope(transaction: Transaction, signatures: VecM<DecoratedSignature, 20>) 
     })
 }
 
-fn authorizations(raw: &Value, function: &HostFunction) -> Result<VecM<SorobanAuthorizationEntry>> {
+fn authorizations(
+    raw: &Value,
+    function: &HostFunction,
+    approval: Option<[u8; 32]>,
+) -> Result<VecM<SorobanAuthorizationEntry>> {
     let HostFunction::InvokeContract(expected) = function else {
         bail!("expected a contract call");
     };
+    let mut expected = expected.clone();
+    if let Some(approval) = approval {
+        expected.args = vec![ScVal::Bytes(ScBytes(approval.to_vec().try_into()?))].try_into()?;
+    }
     let mut entries = Vec::new();
     for entry in raw["results"][0]["auth"].as_array().into_iter().flatten() {
         let entry = SorobanAuthorizationEntry::from_xdr_base64(entry.as_str().context("authorization")?, limits())?;
@@ -299,7 +307,11 @@ fn authorizations(raw: &Value, function: &HostFunction) -> Result<VecM<SorobanAu
         let SorobanAuthorizedFunction::ContractFn(root) = &entry.root_invocation.function else {
             bail!("RPC asks to authorize something else");
         };
-        ensure!(root == expected, "RPC asks to authorize another call");
+        ensure!(*root == expected, "RPC asks to authorize another call");
+        ensure!(
+            approval.is_none() || entry.root_invocation.sub_invocations.is_empty(),
+            "RPC asks to authorize more than the spend"
+        );
         entries.push(entry);
     }
     Ok(entries.try_into()?)

@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 api = { path = "../api" }
 client = { path = "../client" }
+client-prover = { path = "../client-prover" }
 spec = { path = "../spec" }
 anyhow = "1"
 argon2 = { version = "=0.6.0", features = ["zeroize"] }

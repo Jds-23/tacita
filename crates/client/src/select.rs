@@ -8,7 +8,7 @@ pub struct Candidate {
 pub enum Selection {
     Single(usize),
     Pair([usize; 2]),
-    Consolidate { merge: [usize; 2], transfers: usize },
+    Consolidate { merge: Vec<usize>, transfers: usize },
     Insufficient { available: u128 },
 }
 
@@ -28,7 +28,7 @@ pub fn select(mut candidates: Vec<Candidate>, amount: u64) -> Selection {
             let largest = candidates.len() - 1;
             assert!(count >= 2);
             return Selection::Consolidate {
-                merge: [candidates[largest].index, candidates[largest - 1].index],
+                merge: vec![candidates[largest].index, candidates[largest - 1].index],
                 transfers: count - 1,
             };
         }

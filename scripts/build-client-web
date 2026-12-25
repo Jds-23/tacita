@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+target=${1:-web}
+output=${2:-target/client-web}
+version="$(cargo metadata --format-version 1 --locked | jq -r '.packages[] | select(.name == "wasm-bindgen").version')"
+tools="$PWD/target/tools"
+if [[ "$("$tools/bin/wasm-bindgen" --version 2>/dev/null)" != "wasm-bindgen $version" ]]; then
+  cargo install --quiet --locked --root "$tools" --target-dir target/tools-build --version "$version" wasm-bindgen-cli
+  rm -rf target/tools-build
+fi
+export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-C target-feature=+simd128"
+export CARGO_PROFILE_RELEASE_STRIP=debuginfo
+cargo build --release --package client-wasm --target wasm32-unknown-unknown --locked
+"$tools/bin/wasm-bindgen" target/wasm32-unknown-unknown/release/client_wasm.wasm --target "$target" --remove-name-section --out-dir "$output"

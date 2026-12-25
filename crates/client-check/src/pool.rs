@@ -5,7 +5,7 @@ use api::pool::{DepositCall, EventBody, PoolEvent, SpendCall};
 use client::context::{PoolContext, StellarAddress, keccak};
 use client::envelope::ENVELOPE_BYTES;
 use client::note::commit;
-use client::request::{InputWitness, Prover, SpendWitness, Statement};
+use client::request::{InputWitness, Prover, SpendWitness, Statement, limbs};
 use client::tree::{Tree, root_from_path};
 use client::wallet::Batch;
 use p3_field::{PrimeCharacteristicRing, PrimeField32};
@@ -133,8 +133,7 @@ impl Prover for StubProver {
             witness.asset
         };
         require(statement.asset == public_asset, "public asset")?;
-        let binding: Vec<u8> = statement
-            .binding_limbs()
+        let binding: Vec<u8> = limbs(&statement.binding)
             .iter()
             .flat_map(|limb| limb.to_be_bytes())
             .collect();
@@ -156,6 +155,7 @@ pub struct SimulatedPool {
     tree: Tree,
     roots: VecDeque<(u32, Digest)>,
     spent: BTreeSet<Hex32>,
+    recorded: BTreeSet<[u8; 32]>,
     held: BTreeMap<u32, u64>,
     pub ledger: u32,
     pub events: Vec<PoolEvent>,
@@ -185,6 +185,7 @@ impl SimulatedPool {
             roots: VecDeque::from([(1, tree.root())]),
             tree,
             spent: BTreeSet::new(),
+            recorded: BTreeSet::new(),
             held: BTreeMap::new(),
             ledger: 1,
             events: Vec::new(),
@@ -209,19 +210,25 @@ impl SimulatedPool {
         }
     }
 
+    pub fn leaf(&self, index: u32) -> Option<&Digest> {
+        self.tree.leaf(index as usize)
+    }
+
     pub fn next_index(&self) -> u32 {
         u32::try_from(self.tree.len()).expect("simulated tree is small")
     }
 
-    fn insert(&mut self, commitments: &[Digest]) -> Result<u32, PoolError> {
+    fn insert(&mut self, commitments: &[Digest], unchecked: &[Digest]) -> Result<u32, PoolError> {
         let first = self.next_index();
-        for (index, commitment) in commitments.iter().enumerate() {
-            let known = (0..self.tree.len()).any(|leaf| self.tree.leaf(leaf) == Some(commitment));
-            if known || commitments[..index].contains(commitment) {
+        let encoded: Vec<_> = commitments.iter().map(encode_digest).collect();
+        for (index, commitment) in encoded.iter().enumerate() {
+            if self.recorded.contains(commitment) || encoded[..index].contains(commitment) {
                 return Err(PoolError::Duplicate);
             }
         }
+        self.recorded.extend(encoded);
         self.tree.append(commitments).expect("simulated tree has room");
+        self.tree.append(unchecked).expect("simulated tree has room");
         let root = self.tree.root();
         match self.roots.back_mut() {
             Some((ledger, stored)) if *ledger == self.ledger => *stored = root,
@@ -251,7 +258,7 @@ impl SimulatedPool {
         let held = self.held(call.asset).checked_add(call.amount.0);
         let held = held.filter(|_| call.amount.0 > 0).ok_or(PoolError::Amount)?;
         let commitment = commit(&decode(&call.inner)?, call.amount.0, call.asset).ok_or(PoolError::Asset)?;
-        let first = self.insert(&[commitment])?;
+        let first = self.insert(&[commitment], &[])?;
         self.held.insert(call.asset, held);
         self.emit(
             first,
@@ -350,7 +357,7 @@ impl SimulatedPool {
     pub fn spend(&mut self, call: &SpendCall) -> Result<u32, PoolError> {
         let commitments = self.check(call)?;
         let spend = call.spend();
-        let mut inserted = commitments.to_vec();
+        let mut output = Vec::new();
         let mut bought = None;
         if let SpendCall::Swap { order, .. } = call {
             if !listed(order.asset_out) || order.asset_out == spend.asset {
@@ -362,10 +369,10 @@ impl SimulatedPool {
             }
             let held = self.held(order.asset_out).checked_add(got).ok_or(PoolError::Held)?;
             let inner = decode(&order.inner_out)?;
-            inserted.push(commit(&inner, got, order.asset_out).ok_or(PoolError::Asset)?);
+            output.push(commit(&inner, got, order.asset_out).ok_or(PoolError::Asset)?);
             bought = Some((order, got, held));
         }
-        let first = self.insert(&inserted)?;
+        let first = self.insert(&commitments, &output)?;
         self.spent.extend(spend.nullifiers);
         if spend.withdrawal.0 > 0 {
             *self.held.get_mut(&spend.asset).expect("checked") -= spend.withdrawal.0;
@@ -392,7 +399,7 @@ impl SimulatedPool {
                     commitments: [
                         spend.commitments[0],
                         spend.commitments[1],
-                        Hex32(encode_digest(&inserted[2])),
+                        Hex32(encode_digest(&output[0])),
                     ],
                     asset_in: spend.asset,
                     asset_out: order.asset_out,

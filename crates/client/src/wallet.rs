@@ -66,6 +66,8 @@ pub struct Balance {
 pub struct Pending {
     pub notes: Vec<(Hex32, u32)>,
     pub deposits: Vec<(u32, u32)>,
+    #[serde(default)]
+    pub used_first: Vec<Hex32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,6 +213,16 @@ impl Wallet {
                 self.pending.notes.push((*nullifier, expiry_ledger));
             }
         }
+        if let Some(first) = nullifiers.first()
+            && self.by_nullifier.contains_key(&first.0)
+            && !self.was_first(&first.0)
+        {
+            self.pending.used_first.push(*first);
+        }
+    }
+
+    pub(crate) fn was_first(&self, nullifier: &Encoded) -> bool {
+        self.pending.used_first.iter().any(|used| used.0 == *nullifier)
     }
 
     pub fn release_notes(&mut self, nullifiers: &[Hex32]) {
@@ -307,6 +319,11 @@ impl Wallet {
                     .get(&nullifier.0)
                     .is_none_or(|index| notes[*index].spent_ledger.is_none())
         });
+        pending.used_first.retain(|nullifier| {
+            by_nullifier
+                .get(&nullifier.0)
+                .is_none_or(|index| notes[*index].spent_ledger.is_none())
+        });
         pending
             .deposits
             .retain(|(counter, expiry)| *expiry >= *ledger && *counter >= *next_deposit);
@@ -353,7 +370,7 @@ impl Wallet {
                 let blinding = self.viewing.output_blinding(OutputLabel::Swap, first_nullifier, index);
                 encode_digest(&note::inner(self.address.owner(), &blinding.expose()))
             })
-            .find(|inner| self.watched_inners.get(inner).is_some_and(|watched| !watched.is_seen))
+            .find(|inner| self.watched_inners.get(inner).is_none_or(|watched| !watched.is_seen))
     }
 
     fn receive_inner(
@@ -438,6 +455,12 @@ impl Wallet {
                 got,
                 inner_out,
             } => {
+                let is_ours = nullifiers
+                    .iter()
+                    .any(|nullifier| self.by_nullifier.contains_key(&nullifier.0));
+                if is_ours {
+                    self.watch_swaps(nullifiers[0].0);
+                }
                 let received = self.receive_inner(
                     event,
                     u32::from(SPEND_OUTPUTS),

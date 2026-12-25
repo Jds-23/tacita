@@ -15,9 +15,9 @@ use zeroize::Zeroizing;
 use crate::chain::{Chain, encode_call, encode_deposit};
 use crate::files::Home;
 use crate::http::{Http, Refused};
-use crate::prover::SpendProver;
 use crate::rpc::{CallFailed, Receipt};
 use crate::vault::Vault;
+use client_prover::{SpendProver, approval};
 
 const OWN_EXPIRY_LEDGERS: u32 = 60;
 const MAXIMUM_EXPIRY_LEDGERS: u32 = 720;
@@ -82,7 +82,7 @@ pub struct Session<'a> {
 fn is_retryable(error: &anyhow::Error) -> bool {
     match (error.downcast_ref::<CallFailed>(), error.downcast_ref::<Refused>()) {
         (Some(CallFailed::Simulation { codes, .. }), _) => codes.contains(&DUPLICATE_COMMITMENT),
-        (Some(CallFailed::OnChain { .. }), _) => true,
+        (Some(CallFailed::OnChain { .. }), _) => false,
         (None, Some(Refused(code))) => *code == ErrorCode::DuplicateCommitment,
         (None, None) => false,
     }
@@ -140,10 +140,10 @@ impl<'a> Session<'a> {
                     let expiry = self.wallet.ledger().saturating_add(OWN_EXPIRY_LEDGERS);
                     self.wallet.reserve_deposit(prepared.counter, expiry);
                     self.save_pending()?;
-                    self.chain.rpc.submit(&account.key, simulated)
+                    self.chain.rpc.submit(&account.key, simulated, None)
                 });
             match result {
-                Err(error) if attempt < ATTEMPTS && is_retryable(&error) => {
+                Err(error) if attempt < ATTEMPTS && (is_retryable(&error) || failed_on_chain(&error)) => {
                     eprintln!("{error}, trying again with another blinding");
                 }
                 Err(error) => return Err(error),
@@ -211,11 +211,12 @@ impl<'a> Session<'a> {
 
     fn submit_directly(&self, account: &Account, call: &SpendCall) -> Result<Receipt> {
         let (function, arguments) = encode_call(call)?;
+        let approval = approval(self.wallet.context(), call)?;
         let public = account.key.verifying_key().to_bytes();
         let pool = &self.chain.deployment.pool;
         for attempt in 1..=ATTEMPTS {
             let simulated = self.chain.rpc.simulate(&public, pool, function, arguments.clone())?;
-            match self.chain.rpc.submit(&account.key, simulated) {
+            match self.chain.rpc.submit(&account.key, simulated, Some(approval)) {
                 Err(error) if attempt < ATTEMPTS && failed_on_chain(&error) => {
                     eprintln!("{error}, simulating the same proof again");
                 }

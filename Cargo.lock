@@ -566,6 +566,7 @@ dependencies = [
  "chacha20poly1305",
  "clap",
  "client",
+ "client-prover",
  "ed25519-dalek 3.0.0",
  "getrandom 0.4.4",
  "rpassword",
@@ -606,6 +607,7 @@ version = "0.1.0"
 dependencies = [
  "api",
  "client",
+ "client-prover",
  "hpke",
  "ml-kem",
  "p3-field",
@@ -619,11 +621,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "client-prover"
+version = "0.1.0"
+dependencies = [
+ "api",
+ "client",
+ "p3-field",
+ "p3-koala-bear",
+ "prover",
+ "spec",
+]
+
+[[package]]
 name = "client-wasm"
 version = "0.1.0"
 dependencies = [
  "api",
  "client",
+ "client-prover",
  "getrandom 0.4.4",
  "js-sys",
  "serde",

@@ -5,7 +5,6 @@ mod chain;
 mod deployment;
 mod files;
 mod http;
-mod prover;
 mod rpc;
 mod session;
 mod vault;

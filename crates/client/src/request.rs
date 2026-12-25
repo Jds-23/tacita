@@ -114,10 +114,8 @@ pub struct Statement {
     pub binding: Hash,
 }
 
-impl Statement {
-    pub fn binding_limbs(&self) -> [u16; BINDING_LIMBS] {
-        core::array::from_fn(|index| u16::from_be_bytes([self.binding[2 * index], self.binding[2 * index + 1]]))
-    }
+pub fn limbs(binding: &Hash) -> [u16; BINDING_LIMBS] {
+    core::array::from_fn(|index| u16::from_be_bytes([binding[2 * index], binding[2 * index + 1]]))
 }
 
 pub struct InputWitness {
@@ -241,7 +239,15 @@ impl Wallet {
                 value: note.value,
             })
             .collect();
-        select(candidates, amount)
+        match select(candidates, amount) {
+            Selection::Pair(pair) if pair.iter().all(|index| self.was_first(&self.notes()[*index].nullifier)) => {
+                Selection::Consolidate {
+                    merge: vec![pair[0]],
+                    transfers: 1,
+                }
+            }
+            selection => selection,
+        }
     }
 
     pub fn prepare_deposit(&self, asset: u32, amount: u64) -> Result<PreparedDeposit, RequestError> {
@@ -466,9 +472,15 @@ impl Wallet {
         let (first, first_nullifier) = input(0)?;
         let (second, second_nullifier) = input(1)?;
         assert!(first_nullifier != second_nullifier);
+        let (witnesses, nullifiers) = if self.was_first(&encode_digest(&first_nullifier)) {
+            ([second, first], [second_nullifier, first_nullifier])
+        } else {
+            ([first, second], [first_nullifier, second_nullifier])
+        };
+        assert!(!self.was_first(&encode_digest(&nullifiers[0])));
         Ok(Inputs {
-            witnesses: [first, second],
-            nullifiers: [first_nullifier, second_nullifier],
+            witnesses,
+            nullifiers,
             total,
         })
     }

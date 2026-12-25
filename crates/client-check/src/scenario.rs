@@ -1,15 +1,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use api::encoding::{Amount, HexBytes, encode_hex};
+use api::encoding::{Amount, Hex32, HexBytes, encode_hex};
 use api::pool::{DepositCall, EventBody, PoolEvent, SpendCall};
 use client::address::Address;
 use client::context::StellarAddress;
 use client::history::{HistoryKind, memo_from_text, memo_to_text, recipient_prefix};
 use client::keys::{DEPOSIT_GAP_LIMIT, Keys, Seed, SpendKey, ViewingKey};
 use client::note::OwnedNote;
+use client::request::Prover;
 use client::request::{RequestError, SwapOrder, Terms, UnprovenSpend};
 use client::select::Selection;
-use client::wallet::{Batch, SWAP_OUTPUT_ATTEMPTS, SyncError, Wallet};
+use client::wallet::{Batch, SyncError, Wallet};
+use client_prover::SpendProver;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
@@ -220,6 +222,8 @@ pub fn sequence() -> String {
     assert_eq!(bob.wallet.anonymity_upper_bound(3), 0);
     view_only(&alice, &pool);
     front_running();
+    repeated_commitment();
+    blindings_are_fresh();
     gap_limit();
     reservations();
     requests();
@@ -249,45 +253,137 @@ fn front_running() {
     pool.ledger += 1;
     person.sync(&pool);
     let sold = 50;
-    let mut inners = BTreeSet::new();
-    for round in 1..=SWAP_OUTPUT_ATTEMPTS {
-        let swap = person
-            .wallet
-            .prepare_swap(&person.spend, (1, sold), &order(2, 1), &terms(&pool, 0))
-            .expect("swap is funded");
-        let call = prove(swap);
-        let SpendCall::Swap { order, .. } = &call else {
-            panic!("not a swap");
-        };
-        assert!(inners.insert(order.inner_out));
-        if round == SWAP_OUTPUT_ATTEMPTS {
-            pool.spend(&call).expect("last attempt is accepted");
-            pool.ledger += 1;
-            break;
-        }
-        let copied = DepositCall {
-            asset: 2,
-            amount: Amount(quote(sold)),
-            inner: order.inner_out,
-        };
-        pool.deposit(&copied).expect("copied output lands first");
-        assert_eq!(pool.spend(&call), Err(PoolError::Duplicate));
-        pool.ledger += 1;
-        person.sync(&pool);
-        assert_eq!(person.balance(2), u128::from(quote(sold)) * u128::from(round));
+    let swap = person
+        .wallet
+        .prepare_swap(&person.spend, (1, sold), &order(2, 1), &terms(&pool, 0))
+        .expect("swap is funded");
+    let call = prove(swap);
+    let SpendCall::Swap { order: sent, .. } = &call else {
+        panic!("not a swap");
+    };
+    let copied = DepositCall {
+        asset: 2,
+        amount: Amount(quote(sold)),
+        inner: sent.inner_out,
+    };
+    pool.deposit(&copied).expect("copied output lands first");
+    person.sync(&pool);
+    assert_eq!(person.balance(2), u128::from(quote(sold)));
+    let retry = person
+        .wallet
+        .prepare_swap(&person.spend, (1, sold), &order(2, 1), &terms(&pool, 0))
+        .expect("swap is funded");
+    let SpendCall::Swap { order: retried, .. } = retry.call_without_proof() else {
+        panic!("not a swap");
+    };
+    assert_ne!(retried.inner_out, sent.inner_out);
+    pool.spend(&call).expect("a repeated swap output is accepted");
+    pool.ledger += 1;
+    person.sync(&pool);
+    assert_eq!(person.balance(2), u128::from(quote(sold)));
+    assert_eq!(person.balance(1), 180 - u128::from(sold));
+    assert_recovers(&person, &pool);
+    assert_eq!(pool.deposit(&copied), Err(PoolError::Duplicate));
+}
+
+fn copy_inner(swap: &UnprovenSpend, inner_out: Hex32) -> SpendCall {
+    let mut call = swap.call_without_proof().clone();
+    if let SpendCall::Swap { order, .. } = &mut call {
+        order.inner_out = inner_out;
+    }
+    let mut statement = swap.statement().clone();
+    statement.binding = client::request::binding(&context(1), &call).expect("call is well formed");
+    call.spend_mut().proof = HexBytes(StubProver.prove(&statement, swap.witness()).expect("relation holds"));
+    call
+}
+
+fn repeated_commitment() {
+    let mut pool = SimulatedPool::new();
+    let (mut person, mut stranger) = (Person::new(12), Person::new(13));
+    for (owner, amount) in [(&person, 50), (&stranger, 50)] {
+        deposit(owner, &mut pool, 1, amount);
     }
     person.sync(&pool);
-    assert_eq!(
-        person.balance(2),
-        u128::from(quote(sold)) * u128::from(SWAP_OUTPUT_ATTEMPTS)
-    );
-    assert_eq!(person.balance(1), 180 - u128::from(sold));
-    let gift = person
+    stranger.sync(&pool);
+    let own = person
         .wallet
-        .prepare_withdraw(&person.spend, (2, quote(sold)), &recipient(), &terms(&pool, 0))
-        .expect("front-run output is spendable");
-    spend(&mut pool, gift);
+        .prepare_swap(&person.spend, (1, 50), &order(2, 1), &terms(&pool, 0))
+        .expect("funded");
+    let SpendCall::Swap { order: sent, .. } = own.call_without_proof().clone() else {
+        panic!("not a swap");
+    };
+    spend(&mut pool, own);
+    let copy = stranger
+        .wallet
+        .prepare_swap(&stranger.spend, (1, 50), &order(2, 1), &terms(&pool, 0))
+        .expect("funded");
+    pool.spend(&copy_inner(&copy, sent.inner_out))
+        .expect("copied swap output is accepted");
+    pool.ledger += 1;
+    let copies = (0..pool.next_index())
+        .filter(|leaf| pool.leaf(*leaf) == pool.leaf(4))
+        .count();
+    assert_eq!(copies, 2);
     person.sync(&pool);
+    assert_eq!(person.balance(2), u128::from(quote(50)));
+    assert_eq!(person.wallet.notes().iter().filter(|note| note.asset == 2).count(), 1);
+    assert_recovers(&person, &pool);
+    let everything = person
+        .wallet
+        .prepare_withdraw(&person.spend, (2, quote(50)), &recipient(), &terms(&pool, 0))
+        .expect("one note is spendable");
+    spend(&mut pool, everything);
+    person.sync(&pool);
+    assert_eq!(person.balance(2), 0);
+    assert_recovers(&person, &pool);
+}
+
+fn blindings_are_fresh() {
+    let mut pool = SimulatedPool::new();
+    let mut person = Person::new(14);
+    for amount in [60, 70] {
+        deposit(&person, &mut pool, 1, amount);
+        person.sync(&pool);
+    }
+    for (sold, expected) in [(120, 2), (50, 6)] {
+        let mut firsts = BTreeSet::new();
+        let mut inners = BTreeSet::new();
+        for attempt in 0..expected {
+            let swap = person
+                .wallet
+                .prepare_swap(&person.spend, (1, sold - attempt), &order(2, 1), &terms(&pool, 0))
+                .expect("funded");
+            let call = prove(swap);
+            assert!(pool.check(&call).is_ok());
+            let SpendCall::Swap { order, spend } = &call else {
+                panic!("not a swap");
+            };
+            assert!(firsts.insert(spend.nullifiers[0]));
+            assert!(inners.insert(order.inner_out));
+            person.wallet.reserve_notes(&spend.nullifiers, spend.expiry_ledger);
+            person.wallet.release_notes(&spend.nullifiers);
+        }
+    }
+    let funds = (1, 120);
+    let blocked = person
+        .wallet
+        .prepare_swap(&person.spend, funds, &order(2, 1), &terms(&pool, 0));
+    assert_eq!(blocked.err(), Some(RequestError::NeedsConsolidation { transfers: 1 }));
+    let refresh = person
+        .wallet
+        .prepare_consolidation(&person.spend, funds, &terms(&pool, 0))
+        .expect("refresh is valid")
+        .expect("refresh is needed");
+    spend(&mut pool, refresh);
+    person.sync(&pool);
+    let swap = person
+        .wallet
+        .prepare_swap(&person.spend, (1, 40), &order(2, 1), &terms(&pool, 0))
+        .expect("funded");
+    spend(&mut pool, swap);
+    person.sync(&pool);
+    assert_eq!(person.balance(1), 90);
+    assert_eq!(person.balance(2), u128::from(quote(40)));
     assert_recovers(&person, &pool);
 }
 
@@ -762,4 +858,37 @@ pub fn browser_fixture() -> serde_json::Value {
         "recipient": RECIPIENT,
         "adapter": ADAPTER,
     })
+}
+
+pub fn real_proofs() -> String {
+    let mut pool = SimulatedPool::new();
+    let mut person = Person::new(40);
+    for amount in [100, 250] {
+        deposit(&person, &mut pool, 1, amount);
+        person.sync(&pool);
+    }
+    let (wallet, key, terms) = (&person.wallet, &person.spend, terms(&pool, 1));
+    let free = Terms { fee: 0, ..terms };
+    let to_self = |amount| wallet.prepare_transfer(key, wallet.address(), (1, amount), &[0; 36], &free);
+    let requests = [
+        to_self(300).expect("two inputs"),
+        to_self(100).expect("one input and a dummy"),
+        wallet
+            .prepare_withdraw(key, (1, 200), &recipient(), &terms)
+            .expect("funded"),
+        wallet
+            .prepare_swap(key, (1, 350), &order(2, 1), &terms)
+            .expect("funded"),
+    ];
+    let [first, second, ..] = &requests;
+    assert!(SpendProver.prove(first.statement(), second.witness()).is_err());
+    let mut sizes = Vec::new();
+    for request in requests {
+        let statement = request.statement().clone();
+        let call = request.prove(&SpendProver).expect("proof");
+        assert_eq!(call.spend().withdrawal.0, statement.withdrawal);
+        assert_eq!(client::request::binding(wallet.context(), &call), Ok(statement.binding));
+        sizes.push(call.spend().proof.0.len());
+    }
+    format!("4 self-verified proofs of {sizes:?} bytes, mismatched witness refused")
 }

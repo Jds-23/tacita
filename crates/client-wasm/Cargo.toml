@@ -10,6 +10,7 @@ crate-type = ["cdylib"]
 [dependencies]
 api = { path = "../api" }
 client = { path = "../client" }
+client-prover = { path = "../client-prover" }
 getrandom = "=0.4.4"
 js-sys = "0.3"
 serde = { version = "1", features = ["derive"] }
