@@ -7,8 +7,16 @@ use api::ErrorCode;
 use api::encoding::Hex32;
 use api::pool::SpendCall;
 use approval::approval;
+use services::account::Account;
+use services::call::{BuildError, invocation};
 use services::chain::{CHUNK_LEAVES, simulate_with_tree};
-use services::rpc::{Rpc, RpcError, Simulation, decode_xdr, encode_xdr};
+use services::network::{Acceptance, Finality, follow, read_accounts, send};
+use services::rpc::{Rpc, RpcError, encode_xdr};
+use services::simulation::{SimulationError, accepted_simulation};
+use services::transaction::{
+    Body, LIFETIME_SECONDS, Signed, allow_other_insertions, build, now, pool_operation, relayer_authorization,
+    reserve_chunk, sign, unsigned,
+};
 use services::xdr::{InvokeContractArgs, LedgerKey, ScAddress, SorobanAuthorizationEntry, SorobanTransactionData};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::watch;
@@ -18,13 +26,7 @@ use crate::check::Rules;
 use crate::claims::{CallHash, Claim, Claims, Keys, Outcome, Report};
 use crate::journal::{Journal, JournalError, Record, Stage};
 use crate::limits::SponsorBudget;
-use crate::network::{Acceptance, Finality, follow, read_accounts, send};
 use crate::policy::Kind;
-use crate::secret::Account;
-use crate::transaction::{
-    Body, BuildError, LIFETIME_SECONDS, Signed, allow_other_insertions, build, invocation, now, pool_operation,
-    relayer_authorization, reserve_chunk, sign, unsigned,
-};
 
 const SEQUENCE_ATTEMPTS: usize = 2;
 const CHAIN_ATTEMPTS: usize = 3;
@@ -35,12 +37,6 @@ const LEAVES_PER_SPEND: u32 = 3;
 const STALE_SEQUENCE: &str = "TxBadSeq";
 const TRAPPED: &str = "Trapped";
 const OUTGROWN_RESOURCES: [&str; 2] = ["ResourceLimitExceeded", "InsufficientRefundableFee"];
-const CONTRACT_ERROR: &str = "Error(Contract, #";
-const POOL_UNKNOWN_ASSET: u32 = 3;
-const POOL_EXPIRED: u32 = 9;
-const POOL_UNKNOWN_ROOT: u32 = 10;
-const POOL_NULLIFIER_SPENT: u32 = 12;
-const POOL_DUPLICATE_COMMITMENT: u32 = 13;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
@@ -94,6 +90,16 @@ impl From<BuildError> for Failure {
 impl From<ErrorCode> for Failure {
     fn from(code: ErrorCode) -> Self {
         Self::Code(code)
+    }
+}
+
+impl From<SimulationError> for Failure {
+    fn from(error: SimulationError) -> Self {
+        match error {
+            SimulationError::Refused(code) => Self::Code(code),
+            SimulationError::Rpc => Self::Rpc,
+            SimulationError::UnexpectedAuthorization => Self::UnexpectedAuthorization,
+        }
     }
 }
 
@@ -159,21 +165,6 @@ impl Failed {
 pub fn call_hash(call: &SpendCall) -> Result<CallHash, ErrorCode> {
     let bytes = serde_json::to_vec(call).map_err(|_| ErrorCode::MalformedRequest)?;
     Ok(Sha256::digest(bytes).into())
-}
-
-fn contract_error(message: &str) -> ErrorCode {
-    let number = message
-        .split_once(CONTRACT_ERROR)
-        .and_then(|(_, rest)| rest.split_once(')'))
-        .and_then(|(number, _)| number.parse::<u32>().ok());
-    match number {
-        Some(POOL_UNKNOWN_ASSET) => ErrorCode::UnsupportedAsset,
-        Some(POOL_EXPIRED) => ErrorCode::Expired,
-        Some(POOL_UNKNOWN_ROOT) => ErrorCode::UnknownRoot,
-        Some(POOL_NULLIFIER_SPENT) => ErrorCode::NullifierSpent,
-        Some(POOL_DUPLICATE_COMMITMENT) => ErrorCode::DuplicateCommitment,
-        _ => ErrorCode::SimulationFailed,
-    }
 }
 
 impl Relayer {
@@ -457,37 +448,6 @@ impl Relayer {
         }
         Ok(Priced { data, fee: total })
     }
-}
-
-fn accepted_simulation(
-    simulation: &Simulation,
-    authorization: &SorobanAuthorizationEntry,
-) -> Result<SorobanTransactionData, Failure> {
-    if let Some(message) = &simulation.error {
-        return Err(contract_error(message).into());
-    }
-    if simulation.restore_preamble.is_some() {
-        return Err(ErrorCode::SimulationFailed.into());
-    }
-    let (Some(data), Some(minimum), Some([result])) = (
-        &simulation.transaction_data,
-        &simulation.min_resource_fee,
-        simulation.results.as_deref(),
-    ) else {
-        return Err(Failure::Rpc);
-    };
-    let authorizations = result
-        .auth
-        .iter()
-        .map(|entry| decode_xdr::<SorobanAuthorizationEntry>(entry))
-        .collect::<Result<Vec<_>, _>>()?;
-    if authorizations.as_slice() != core::slice::from_ref(authorization) {
-        return Err(Failure::UnexpectedAuthorization);
-    }
-    let mut data: SorobanTransactionData = decode_xdr(data)?;
-    let minimum: i64 = minimum.parse().map_err(|_| Failure::Rpc)?;
-    data.resource_fee = data.resource_fee.max(minimum);
-    Ok(data)
 }
 
 pub async fn answer(mut report: watch::Receiver<Report>) -> Outcome {

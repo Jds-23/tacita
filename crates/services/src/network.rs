@@ -1,8 +1,8 @@
 use core::time::Duration;
 
+use crate::rpc::{Rpc, RpcError, SendStatus, TransactionReply, TransactionStatus, decode_xdr, encode_xdr};
 use api::encoding::Hex32;
-use services::rpc::{Rpc, RpcError, SendStatus, TransactionReply, TransactionStatus, decode_xdr, encode_xdr};
-use services::xdr::{
+use stellar_xdr::{
     AccountEntry, AccountId, LedgerEntryData, LedgerKey, LedgerKeyAccount, OperationResult, OperationResultTr,
     TransactionResult, TransactionResultResult,
 };

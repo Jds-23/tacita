@@ -6,9 +6,9 @@ use std::path::Path;
 
 use ed25519_dalek::{Signer as _, SigningKey};
 use hkdf::Hkdf;
-use services::xdr::{AccountId, DecoratedSignature, PublicKey, Signature, SignatureHint, Uint256};
 use sha2::Sha256;
 use stellar_strkey::ed25519;
+use stellar_xdr::{AccountId, DecoratedSignature, PublicKey, ScAddress, Signature, SignatureHint, Uint256};
 use zeroize::Zeroizing;
 
 const KEY_BYTES: usize = 32;
@@ -28,9 +28,9 @@ pub enum SecretError {
 impl fmt::Display for SecretError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::File(error) => write!(formatter, "relayer secret file: {error}"),
-            Self::ReadableByOthers => formatter.write_str("relayer secret file is readable by other users"),
-            Self::Malformed => formatter.write_str("relayer secret is not a Stellar secret key"),
+            Self::File(error) => write!(formatter, "secret file: {error}"),
+            Self::ReadableByOthers => formatter.write_str("secret file is readable by other users"),
+            Self::Malformed => formatter.write_str("secret is not a Stellar secret key"),
             Self::Randomness => formatter.write_str("no OS randomness"),
         }
     }
@@ -91,6 +91,10 @@ impl Account {
 
     pub fn id(&self) -> AccountId {
         AccountId(PublicKey::PublicKeyTypeEd25519(Uint256(self.public())))
+    }
+
+    pub fn address(&self) -> String {
+        ScAddress::Account(self.id()).to_string()
     }
 
     pub fn sign(&self, hash: &[u8; KEY_BYTES]) -> DecoratedSignature {

@@ -5,6 +5,7 @@ use std::path::Path;
 use api::pool::SpendCall;
 use serde::Deserialize;
 use services::deployment::Asset;
+use services::limits::Limit;
 
 const ACCOUNT_RESERVE_STROOPS: u64 = 10_000_000;
 const MAXIMUM_CHANNELS: u8 = 32;
@@ -49,13 +50,6 @@ pub struct Price {
     pub swap: u64,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PerMinute {
-    pub client: u32,
-    pub total: u32,
-}
-
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
@@ -68,8 +62,8 @@ pub struct Policy {
     pub sponsored_stroops_per_day: u64,
     pub stroops_per_whole_asset: BTreeMap<u32, u64>,
     pub quote_ledgers: u32,
-    pub quotes_per_minute: PerMinute,
-    pub submissions_per_minute: PerMinute,
+    pub quotes_per_minute: Limit,
+    pub submissions_per_minute: Limit,
 }
 
 #[derive(Debug)]
@@ -117,7 +111,7 @@ impl Policy {
             return Err(PolicyError::Invalid("quote length"));
         }
         for limit in [policy.quotes_per_minute, policy.submissions_per_minute] {
-            if limit.client == 0 || limit.total == 0 {
+            if !limit.is_usable() {
                 return Err(PolicyError::Invalid("rate limit"));
             }
         }

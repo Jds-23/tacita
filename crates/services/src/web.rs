@@ -1,12 +1,17 @@
 use core::future::Future;
+use core::time::Duration;
 
 use api::{ErrorBody, ErrorCode};
 use axum::Json;
+use axum::body::{Body, to_bytes};
 use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
+use serde::de::DeserializeOwned;
 use tokio::signal::unix::{SignalKind, signal};
 use tower_http::cors::{Any, CorsLayer};
+
+const BODY_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Refusal(pub ErrorCode);
@@ -47,6 +52,18 @@ pub fn cors() -> CorsLayer {
         .allow_origin(Any)
         .allow_methods([axum::http::Method::GET, axum::http::Method::POST])
         .allow_headers([CONTENT_TYPE])
+}
+
+pub fn setting(name: &str, default: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| default.to_owned())
+}
+
+pub async fn read_json<T: DeserializeOwned>(body: Body, maximum: usize) -> Result<T, Refusal> {
+    let bytes = tokio::time::timeout(BODY_TIMEOUT, to_bytes(body, maximum))
+        .await
+        .map_err(|_| Refusal(ErrorCode::MalformedRequest))?
+        .map_err(|_| Refusal(ErrorCode::MalformedRequest))?;
+    serde_json::from_slice(&bytes).map_err(|_| Refusal(ErrorCode::MalformedRequest))
 }
 
 fn malformed(status: StatusCode) -> Response {
