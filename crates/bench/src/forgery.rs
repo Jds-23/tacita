@@ -130,7 +130,7 @@ fn centered(value: KoalaBear) -> i64 {
     if raw > order / 2 { raw - order } else { raw }
 }
 
-fn settle_carries(cells: &mut [KoalaBear], public: &[KoalaBear]) {
+pub fn settle_carries(cells: &mut [KoalaBear], public: &[KoalaBear]) {
     let mut carry = 0i64;
     for limb in 0..CARRIES {
         let total = centered(cells[COLUMN_BALANCE + limb]) + centered(public[PUBLIC_DEPOSIT + limb])
@@ -246,6 +246,14 @@ fn paying_more(extra: u64) -> Fixture {
     let mut fixture = fixture::transfer();
     let Output { value, .. } = &mut fixture.witness.outputs[1];
     *value += extra;
+    fixture
+}
+
+fn depositing(amount: u64) -> Fixture {
+    let mut fixture = fixture::deposit();
+    fixture.deposit = amount;
+    fixture.witness.outputs[0].value = amount;
+    assert_eq!(fixture.witness.outputs[1].value, 0);
     fixture
 }
 
@@ -452,7 +460,12 @@ fn value_forgeries() -> Vec<Forgery> {
             set(last_row, COLUMN_REGISTER + 2, 0),
         ]),
         Forgery::new("larger public withdrawal", fixture::spend(), &[last_row]).publish(PUBLIC_WITHDRAWAL),
-        Forgery::new("larger public deposit", fixture::deposit(), &[last_row]).publish(PUBLIC_DEPOSIT + 1),
+        Forgery::new(
+            "larger public deposit",
+            depositing(u64::MAX - LIMB_TOP as u64),
+            &[last_row],
+        )
+        .publish(PUBLIC_DEPOSIT + 1),
     ]
 }
 

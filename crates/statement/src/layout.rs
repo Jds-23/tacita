@@ -1,10 +1,11 @@
 use alloc::vec::Vec;
+use core::ops::Range;
 
 use p3_field::{PrimeCharacteristicRing, PrimeField32};
 use p3_koala_bear::KoalaBear;
 use spec::binding::HASH_BYTES;
 use spec::hash::{DIGEST_ELEMENTS, Digest, PERMUTATION_WIDTH, PERMUTATION_WITNESS_COLUMNS};
-use spec::note::{ELEMENT_BYTES, VALUE_LIMBS, limbs};
+use spec::note::{ELEMENT_BYTES, LIMB_BITS, VALUE_LIMBS, limbs};
 
 use crate::schedule::{INPUT_NOTES, OUTPUT_NOTES};
 
@@ -32,6 +33,22 @@ pub const PUBLIC_ASSET: usize = PUBLIC_WITHDRAWAL + VALUE_LIMBS;
 pub const PUBLIC_BINDING: usize = PUBLIC_ASSET + 1;
 pub const PUBLIC_VALUES: usize = PUBLIC_BINDING + BINDING_ELEMENTS;
 pub const PUBLIC_BYTES: usize = PUBLIC_VALUES * ELEMENT_BYTES;
+
+pub const PUBLIC_LIMB_LIMIT: u32 = 1 << LIMB_BITS;
+pub const PUBLIC_LIMB_RANGES: [Range<usize>; 3] = [
+    PUBLIC_DEPOSIT..PUBLIC_WITHDRAWAL,
+    PUBLIC_WITHDRAWAL..PUBLIC_ASSET,
+    PUBLIC_BINDING..PUBLIC_VALUES,
+];
+
+const _: () = assert!(LIMB_BITS == BINDING_LIMB_BYTES * u8::BITS as usize);
+
+pub fn limbs_in_range(public: &[KoalaBear; PUBLIC_VALUES]) -> bool {
+    PUBLIC_LIMB_RANGES
+        .into_iter()
+        .flatten()
+        .all(|index| public[index].as_canonical_u32() < PUBLIC_LIMB_LIMIT)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PublicStatement {

@@ -24,6 +24,7 @@ pub enum VerifierError {
     TooManySiblings = 6,
     ShapeMismatch = 7,
     ProofRejected = 8,
+    LimbOutOfRange = 9,
 }
 
 impl From<WireError> for VerifierError {
@@ -42,6 +43,7 @@ impl From<SpendError> for VerifierError {
     fn from(error: SpendError) -> Self {
         match error {
             SpendError::Encoding(error) => error.into(),
+            SpendError::LimbOutOfRange => Self::LimbOutOfRange,
             SpendError::Rejected(_) => Self::ProofRejected,
         }
     }

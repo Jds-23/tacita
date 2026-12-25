@@ -17,6 +17,7 @@ use crate::forgery;
 use crate::harness::{Case, Deployment, case, public_bytes};
 use crate::laboratory::{LaboratoryProof, prove_unchecked};
 use crate::leak;
+use crate::limbs;
 use crate::mutation;
 use crate::security;
 use crate::vectors;
@@ -26,7 +27,8 @@ const ERROR_PROOF_LENGTH: u32 = 2;
 const ERROR_TRUNCATED: u32 = 3;
 const ERROR_TRAILING_BYTES: u32 = 4;
 const ERROR_NON_CANONICAL: u32 = 5;
-const ERROR_PROOF_REJECTED: u32 = 8;
+pub const ERROR_PROOF_REJECTED: u32 = 8;
+pub const ERROR_LIMB_OUT_OF_RANGE: u32 = 9;
 const PROOF_BYTES_LIMIT: usize = 131_072;
 const WASM_BYTES_LIMIT: usize = 131_072;
 const WASM_BYTES_MARGIN: usize = 4_096;
@@ -37,7 +39,7 @@ const OLDER_BOUND_TARGET_BITS: f64 = 100.0;
 const TRACE_COMMITMENT_BYTES: usize = 32 * 3;
 const EQUAL_BYTES_LIMIT_PERCENT: usize = 5;
 
-fn assert_rejected(deployment: &Deployment, public: &[u8], proof: &[u8], codes: &[u32]) {
+pub fn assert_rejected(deployment: &Deployment, public: &[u8], proof: &[u8], codes: &[u32]) {
     let outcome = deployment.execute(public, proof).outcome;
     let error = outcome.expect_err("tampered input must be rejected");
     assert!(
@@ -303,6 +305,7 @@ pub fn run(wasm_path: &str, vectors_path: &str) {
         &fixture::transfer(),
     );
     let spend = check_prover_api(&deployment);
+    limbs::check(&deployment, &spend);
     check_witness_errors();
     check_tampering(&deployment, &spend);
     mutation::check(&spend);

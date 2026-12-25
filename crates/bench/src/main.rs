@@ -5,6 +5,7 @@ mod forgery;
 mod harness;
 mod laboratory;
 mod leak;
+mod limbs;
 mod mutation;
 mod security;
 mod vectors;
