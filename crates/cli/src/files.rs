@@ -1,9 +1,9 @@
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
 use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use zeroize::Zeroizing;
 
 const DIRECTORY_MODE: u32 = 0o700;
@@ -24,6 +24,12 @@ impl Home {
             .mode(DIRECTORY_MODE)
             .create(directory)
             .with_context(|| format!("cannot create {}", directory.display()))?;
+        let mode = fs::metadata(directory)?.permissions().mode();
+        ensure!(
+            mode & OTHERS_MASK == 0,
+            "{} is open to other users, run chmod 700 on it",
+            directory.display()
+        );
         let lock = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -47,12 +53,18 @@ impl Home {
 
     pub fn write(&self, name: &str, bytes: &[u8]) -> Result<()> {
         let temporary = self.directory.join(format!("{name}.new"));
+        match fs::remove_file(&temporary) {
+            Err(error) if error.kind() != ErrorKind::NotFound => {
+                return Err(error).with_context(|| format!("cannot replace {}", temporary.display()));
+            }
+            _ => {}
+        }
         let mut file = OpenOptions::new()
-            .create(true)
-            .truncate(true)
+            .create_new(true)
             .write(true)
             .mode(FILE_MODE)
             .open(&temporary)?;
+        file.set_permissions(Permissions::from_mode(FILE_MODE))?;
         file.write_all(bytes)?;
         file.sync_all()?;
         fs::rename(&temporary, self.directory.join(name))?;

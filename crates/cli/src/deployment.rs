@@ -7,6 +7,9 @@ use sha2::{Digest as _, Sha256};
 
 use crate::amount;
 
+const MAXIMUM_DECIMALS: u32 = 18;
+const MAXIMUM_CODE: usize = 32;
+
 pub const TESTNET_PASSPHRASE: &str = "Test SDF Network ; September 2015";
 
 #[derive(Debug, Clone, Deserialize)]
@@ -37,6 +40,19 @@ impl Deployment {
             deployment.network_passphrase == TESTNET_PASSPHRASE,
             "this prototype only runs on testnet"
         );
+        for asset in &deployment.assets {
+            ensure!(
+                asset.decimals <= MAXIMUM_DECIMALS,
+                "asset {} has too many decimals",
+                asset.id
+            );
+            let is_plain = asset.code.bytes().all(|byte| byte.is_ascii_alphanumeric());
+            ensure!(
+                is_plain && (1..=MAXIMUM_CODE).contains(&asset.code.len()),
+                "asset {} has an unusable code",
+                asset.id
+            );
+        }
         Ok(deployment)
     }
 
@@ -61,6 +77,11 @@ impl Deployment {
                 bail!("asset {name} is not listed, choose one of {}", known.join(", "))
             }
         }
+    }
+
+    pub fn contract(&self, id: u32) -> Result<&str> {
+        let listed = self.assets.iter().find(|asset| asset.id == id);
+        Ok(&listed.context("the asset is not listed")?.contract)
     }
 
     pub fn describe(&self, id: u32, units: u128) -> String {

@@ -15,7 +15,7 @@ use zeroize::Zeroizing;
 use crate::chain::{Chain, encode_call, encode_deposit};
 use crate::files::Home;
 use crate::http::{Http, Refused};
-use crate::rpc::{CallFailed, Receipt};
+use crate::rpc::{Approval, CallFailed, Receipt};
 use crate::vault::Vault;
 use client_prover::{SpendProver, approval};
 
@@ -127,6 +127,7 @@ impl<'a> Session<'a> {
 
     pub fn deposit(&mut self, account: &Account, asset: u32, amount: u64) -> Result<Receipt> {
         let pool = &self.chain.deployment.pool.clone();
+        let token = &self.chain.deployment.contract(asset)?.to_owned();
         for attempt in 1..=ATTEMPTS {
             self.sync()?;
             let prepared = self.wallet.prepare_deposit(asset, amount)?;
@@ -140,7 +141,8 @@ impl<'a> Session<'a> {
                     let expiry = self.wallet.ledger().saturating_add(OWN_EXPIRY_LEDGERS);
                     self.wallet.reserve_deposit(prepared.counter, expiry);
                     self.save_pending()?;
-                    self.chain.rpc.submit(&account.key, simulated, None)
+                    let approval = Approval::Deposit { token, amount };
+                    self.chain.rpc.submit(&account.key, simulated, &approval)
                 });
             match result {
                 Err(error) if attempt < ATTEMPTS && (is_retryable(&error) || failed_on_chain(&error)) => {
@@ -211,12 +213,12 @@ impl<'a> Session<'a> {
 
     fn submit_directly(&self, account: &Account, call: &SpendCall) -> Result<Receipt> {
         let (function, arguments) = encode_call(call)?;
-        let approval = approval(self.wallet.context(), call)?;
+        let digest = approval(self.wallet.context(), call)?;
         let public = account.key.verifying_key().to_bytes();
         let pool = &self.chain.deployment.pool;
         for attempt in 1..=ATTEMPTS {
             let simulated = self.chain.rpc.simulate(&public, pool, function, arguments.clone())?;
-            match self.chain.rpc.submit(&account.key, simulated, Some(approval)) {
+            match self.chain.rpc.submit(&account.key, simulated, &Approval::Spend(digest)) {
                 Err(error) if attempt < ATTEMPTS && failed_on_chain(&error) => {
                     eprintln!("{error}, simulating the same proof again");
                 }

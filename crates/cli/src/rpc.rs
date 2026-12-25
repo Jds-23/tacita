@@ -4,16 +4,18 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use api::encoding::encode_hex;
+use client::history::printable;
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use stellar_xdr::{
-    AccountId, DecoratedSignature, Hash, HostFunction, InvokeContractArgs, InvokeHostFunctionOp, LedgerEntryData,
-    LedgerKey, LedgerKeyAccount, Limits, Memo, MuxedAccount, Operation, OperationBody, Preconditions, PublicKey,
-    ReadXdr, ScBytes, ScSymbol, ScVal, SequenceNumber, Signature, SignatureHint, SorobanAuthorizationEntry,
-    SorobanAuthorizedFunction, SorobanCredentials, SorobanTransactionData, TimeBounds, TimePoint, Transaction,
-    TransactionEnvelope, TransactionExt, TransactionResult, TransactionSignaturePayload,
-    TransactionSignaturePayloadTaggedTransaction, TransactionV1Envelope, Uint256, VecM, WriteXdr,
+    AccountId, DecoratedSignature, Hash, HostFunction, Int128Parts, InvokeContractArgs, InvokeHostFunctionOp,
+    LedgerEntryData, LedgerKey, LedgerKeyAccount, Limits, Memo, MuxedAccount, Operation, OperationBody, Preconditions,
+    PublicKey, ReadXdr, ScAddress, ScBytes, ScSymbol, ScVal, SequenceNumber, Signature, SignatureHint,
+    SorobanAuthorizationEntry, SorobanAuthorizedFunction, SorobanAuthorizedInvocation, SorobanCredentials,
+    SorobanTransactionData, TimeBounds, TimePoint, Transaction, TransactionEnvelope, TransactionExt, TransactionResult,
+    TransactionSignaturePayload, TransactionSignaturePayloadTaggedTransaction, TransactionV1Envelope, Uint256, VecM,
+    WriteXdr,
 };
 
 use crate::http::Http;
@@ -29,6 +31,11 @@ const XDR_DEPTH: u32 = 200;
 pub struct Rpc {
     http: Http,
     network: [u8; 32],
+}
+
+pub enum Approval<'a> {
+    Spend([u8; 32]),
+    Deposit { token: &'a str, amount: u64 },
 }
 
 pub struct Simulated {
@@ -97,7 +104,7 @@ fn simulation_failure(function: &str, message: &str) -> CallFailed {
     CallFailed::Simulation {
         function: function.to_owned(),
         codes,
-        reason: message.lines().next().unwrap_or("no reason given").to_owned(),
+        reason: printable(message.lines().next().unwrap_or("no reason given")),
     }
 }
 
@@ -115,7 +122,7 @@ impl Rpc {
         if let Some(error) = answer.get("error") {
             bail!(
                 "{method} failed: {}",
-                error["message"].as_str().unwrap_or("unknown error")
+                printable(error["message"].as_str().unwrap_or("unknown error"))
             );
         }
         Ok(answer["result"].take())
@@ -199,7 +206,7 @@ impl Rpc {
         })
     }
 
-    pub fn submit(&self, key: &SigningKey, simulated: Simulated, approval: Option<[u8; 32]>) -> Result<Receipt> {
+    pub fn submit(&self, key: &SigningKey, simulated: Simulated, approval: &Approval) -> Result<Receipt> {
         let Simulated {
             raw, mut transaction, ..
         } = simulated;
@@ -242,7 +249,8 @@ impl Rpc {
         let status = text(&sent, "status")?;
         ensure!(
             status == "PENDING" || status == "DUPLICATE",
-            "the network refused the transaction: {status}"
+            "the network refused the transaction: {}",
+            printable(status)
         );
         let mut receipt = self.wait(hash)?;
         receipt.instructions = Some(instructions);
@@ -285,18 +293,46 @@ fn envelope(transaction: Transaction, signatures: VecM<DecoratedSignature, 20>) 
     })
 }
 
+fn permitted(expected: &InvokeContractArgs, approval: &Approval) -> Result<SorobanAuthorizedInvocation> {
+    let mut root = expected.clone();
+    let mut nested = Vec::new();
+    match approval {
+        Approval::Spend(digest) => {
+            root.args = vec![ScVal::Bytes(ScBytes(digest.to_vec().try_into()?))].try_into()?;
+        }
+        Approval::Deposit { token, amount } => {
+            let from = root.args.first().context("the deposit names no account")?.clone();
+            let payment = InvokeContractArgs {
+                contract_address: token.parse::<ScAddress>().map_err(|_| anyhow!("token address"))?,
+                function_name: ScSymbol::try_from("transfer").map_err(|_| anyhow!("function name"))?,
+                args: vec![
+                    from,
+                    ScVal::Address(root.contract_address.clone()),
+                    ScVal::I128(Int128Parts { hi: 0, lo: *amount }),
+                ]
+                .try_into()?,
+            };
+            nested.push(SorobanAuthorizedInvocation {
+                function: SorobanAuthorizedFunction::ContractFn(payment),
+                sub_invocations: VecM::default(),
+            });
+        }
+    }
+    Ok(SorobanAuthorizedInvocation {
+        function: SorobanAuthorizedFunction::ContractFn(root),
+        sub_invocations: nested.try_into()?,
+    })
+}
+
 fn authorizations(
     raw: &Value,
     function: &HostFunction,
-    approval: Option<[u8; 32]>,
+    approval: &Approval,
 ) -> Result<VecM<SorobanAuthorizationEntry>> {
     let HostFunction::InvokeContract(expected) = function else {
         bail!("expected a contract call");
     };
-    let mut expected = expected.clone();
-    if let Some(approval) = approval {
-        expected.args = vec![ScVal::Bytes(ScBytes(approval.to_vec().try_into()?))].try_into()?;
-    }
+    let expected = permitted(expected, approval)?;
     let mut entries = Vec::new();
     for entry in raw["results"][0]["auth"].as_array().into_iter().flatten() {
         let entry = SorobanAuthorizationEntry::from_xdr_base64(entry.as_str().context("authorization")?, limits())?;
@@ -304,15 +340,16 @@ fn authorizations(
             matches!(entry.credentials, SorobanCredentials::SourceAccount),
             "the call needs a signature from another account"
         );
-        let SorobanAuthorizedFunction::ContractFn(root) = &entry.root_invocation.function else {
-            bail!("RPC asks to authorize something else");
-        };
-        ensure!(*root == expected, "RPC asks to authorize another call");
         ensure!(
-            approval.is_none() || entry.root_invocation.sub_invocations.is_empty(),
-            "RPC asks to authorize more than the spend"
+            entry.root_invocation == expected,
+            "RPC asks to authorize something other than this call"
         );
         entries.push(entry);
     }
+    ensure!(
+        entries.len() == 1,
+        "RPC asks for {} authorizations instead of one",
+        entries.len()
+    );
     Ok(entries.try_into()?)
 }

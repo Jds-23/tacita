@@ -10,6 +10,7 @@ mod session;
 mod vault;
 
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail, ensure};
 use api::encoding::{decode_hex_array, encode_hex};
@@ -17,7 +18,7 @@ use api::relayer::QuoteRequest;
 use clap::{Args, Parser, Subcommand};
 use client::address::Address;
 use client::context::{PoolContext, StellarAddress};
-use client::history::{HistoryEntry, HistoryKind, memo_from_text, memo_to_text};
+use client::history::{HistoryEntry, HistoryKind, memo_from_text, memo_to_text, printable};
 use client::keys::Seed;
 use client::request::SwapOrder;
 use client::select::Selection;
@@ -137,9 +138,29 @@ enum Command {
     History,
     #[command(about = "Print the key that reveals everything but cannot spend")]
     ExportViewingKey,
+    #[command(about = "Print the seed, which can spend everything")]
+    ExportSeed {
+        #[arg(long, help = "Confirm that nobody else can see the screen")]
+        reveal: bool,
+    },
 }
 
-fn main() -> Result<()> {
+fn main() -> ExitCode {
+    match start() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            for (depth, cause) in error.chain().enumerate() {
+                let prefix = if depth == 0 { "Error: " } else { "  caused by: " };
+                for line in cause.to_string().lines() {
+                    eprintln!("{prefix}{}", printable(line));
+                }
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn start() -> Result<()> {
     let arguments = Arguments::parse();
     let deployment = Deployment::read(&arguments.deployment)?;
     let directory = match &arguments.wallet {
@@ -312,6 +333,13 @@ fn run(command: Command, mut session: Session, deployment: &Deployment) -> Resul
                     encode_hex(&entry.transaction)
                 );
             }
+        }
+        Command::ExportSeed { reveal } => {
+            eprintln!(
+                "Anyone who sees this seed can spend all your funds, now and later. Never type it into a website or send it to anyone."
+            );
+            ensure!(reveal, "add --reveal to print the seed");
+            println!("{}", *session.vault.seed.to_text());
         }
         Command::ExportViewingKey => {
             eprintln!("This key reveals every past and future note, permanently. It cannot spend.");

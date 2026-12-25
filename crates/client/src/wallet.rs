@@ -8,7 +8,7 @@ use spec::hash::Digest;
 use spec::note::{self, decode_digest, encode_digest};
 
 use crate::address::{Address, decryption_key};
-use crate::context::PoolContext;
+use crate::context::{PoolContext, StellarAddress};
 use crate::envelope::{MEMO_BYTES, NotePlaintext, Opener};
 use crate::history::{HistoryEntry, HistoryKind, decode_change_memo, recipient_prefix};
 use crate::keys::{DEPOSIT_GAP_LIMIT, OutputLabel, ViewingKey};
@@ -27,6 +27,7 @@ pub enum SyncError {
     LedgerOrder,
     NonCanonical { leaf: u32 },
     Commitment { leaf: u32 },
+    Recipient { leaf: u32 },
     Root,
     TreeFull,
 }
@@ -39,6 +40,7 @@ impl fmt::Display for SyncError {
             Self::LedgerOrder => formatter.write_str("events are not in ledger order"),
             Self::NonCanonical { leaf } => write!(formatter, "event at leaf {leaf} has a non-canonical digest"),
             Self::Commitment { leaf } => write!(formatter, "event at leaf {leaf} does not match its commitment"),
+            Self::Recipient { leaf } => write!(formatter, "event at leaf {leaf} has a malformed recipient"),
             Self::Root => formatter.write_str("rebuilt root differs from the root on chain"),
             Self::TreeFull => formatter.write_str("tree is full"),
         }
@@ -117,7 +119,11 @@ fn check_event(event: &PoolEvent) -> Result<Vec<Digest>, SyncError> {
             asset_out,
             ..
         } => Some((decode(inner_out)?, got.0, *asset_out, commitments[2])),
-        EventBody::Transfer { .. } | EventBody::Withdraw { .. } => None,
+        EventBody::Withdraw { recipient, .. } => {
+            StellarAddress::parse(recipient).map_err(|_| SyncError::Recipient { leaf })?;
+            None
+        }
+        EventBody::Transfer { .. } => None,
     };
     if let Some((inner, value, asset, commitment)) = opened
         && commit(&inner, value, asset) != Some(commitment)

@@ -79,9 +79,11 @@ pub fn memo_from_text(text: &str) -> Option<Memo> {
 }
 
 pub fn memo_to_text(memo: &Memo) -> String {
-    String::from_utf8_lossy(memo)
-        .trim_end_matches('\0')
-        .chars()
+    printable(String::from_utf8_lossy(memo).trim_end_matches('\0'))
+}
+
+pub fn printable(text: &str) -> String {
+    text.chars()
         .map(|character| {
             if character.is_ascii_graphic() || character == ' ' || character.is_alphanumeric() {
                 character

@@ -5,10 +5,11 @@ use api::{ErrorBody, ErrorCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use ureq::Agent;
+use ureq::http::Uri;
 
 const TIMEOUT: Duration = Duration::from_secs(60);
 const RESPONSE_LIMIT: u64 = 32 * 1024 * 1024;
-const LOCAL_PREFIXES: [&str; 2] = ["http://127.0.0.1:", "http://localhost:"];
+const LOCAL_HOSTS: [&str; 2] = ["127.0.0.1", "localhost"];
 
 #[derive(Debug)]
 pub struct Refused(pub ErrorCode);
@@ -26,10 +27,22 @@ pub struct Http {
     base: String,
 }
 
+fn require_private_transport(base: &str) -> Result<()> {
+    let address: Uri = base.parse().with_context(|| format!("{base} is not a URL"))?;
+    let authority = address.authority().with_context(|| format!("{base} names no host"))?;
+    ensure!(!authority.as_str().contains('@'), "{base} must not contain a user name");
+    ensure!(address.query().is_none(), "{base} must not contain a query");
+    let is_local = LOCAL_HOSTS.contains(&authority.host());
+    match address.scheme_str() {
+        Some("https") => Ok(()),
+        Some("http") if is_local => Ok(()),
+        _ => bail!("{base} must use https"),
+    }
+}
+
 impl Http {
     pub fn new(base: &str) -> Result<Self> {
-        let is_local = LOCAL_PREFIXES.iter().any(|prefix| base.starts_with(prefix));
-        ensure!(is_local || base.starts_with("https://"), "{base} must use https");
+        require_private_transport(base)?;
         let agent = Agent::config_builder()
             .timeout_global(Some(TIMEOUT))
             .http_status_as_error(false)

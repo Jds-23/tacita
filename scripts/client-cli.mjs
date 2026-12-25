@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -8,6 +8,8 @@ const [binary, deployment] = process.argv.slice(2);
 const root = mkdtempSync(join(tmpdir(), "pqswap-check-"));
 const PRIVATE_FILE = 0o600;
 const PRIVATE_DIRECTORY = 0o700;
+const OPEN_DIRECTORY = 0o777;
+const OPEN_FILE = 0o666;
 const UNREACHABLE = "http://127.0.0.1:9";
 
 const secret = (name, text, mode = PRIVATE_FILE) => {
@@ -23,7 +25,7 @@ const exposed = secret("exposed", "a long enough passphrase\n", 0o644);
 const run = (wallet, file, ...rest) =>
   spawnSync(
     binary,
-    ["--deployment", deployment, "--wallet", join(root, wallet), "--passphrase-file", file, "--rpc", UNREACHABLE, ...rest],
+    ["--deployment", deployment, "--wallet", join(root, wallet), "--passphrase-file", file, ...(rest.includes("--rpc") ? [] : ["--rpc", UNREACHABLE]), ...rest],
     { encoding: "utf8" },
   );
 const passes = (...call) => {
@@ -71,6 +73,33 @@ try {
   assert.equal(passes("second", passphrase, "address"), address);
   assert.equal(passes("second", passphrase, "export-viewing-key"), viewing);
 
+  fails(/--reveal/, "first", passphrase, "export-seed");
+  assert.equal(passes("first", passphrase, "export-seed", "--reveal"), `${seed}\n`);
+
+  const open = join(root, "open");
+  mkdirSync(open);
+  chmodSync(open, OPEN_DIRECTORY);
+  fails(/open to other users/, "open", passphrase, "init");
+  assert.deepEqual(readdirSync(open), []);
+  const planted = join(root, "planted");
+  mkdirSync(planted, { mode: PRIVATE_DIRECTORY });
+  writeFileSync(join(planted, "vault.json.new"), "");
+  chmodSync(join(planted, "vault.json.new"), OPEN_FILE);
+  passes("planted", passphrase, "init");
+  assert.equal(statSync(join(planted, "vault.json")).mode & 0o777, PRIVATE_FILE);
+
+  for (const url of [
+    "http://localhost:1@127.0.0.1:9",
+    "http://127.0.0.1:9@example.invalid",
+    "http://127.0.0.1.example.invalid",
+    "http://localhost.example.invalid",
+    "http://example.invalid",
+    "https://user:word@example.invalid",
+    "ftp://127.0.0.1",
+  ]) {
+    fails(/https|user name|URL/, "first", passphrase, "--rpc", url, "sync");
+  }
+
   const vault = join(directory, "vault.json");
   const sealed = JSON.parse(readFileSync(vault, "utf8"));
   const flipped = (sealed.ciphertext[0] === "0" ? "1" : "0") + sealed.ciphertext.slice(1);
@@ -78,7 +107,7 @@ try {
   fails(/passphrase|decrypt/i, "first", passphrase, "address");
   writeFileSync(vault, "{}");
   fails(/./, "first", passphrase, "address");
-  console.log("ok cli: vault, permissions and input errors");
+  console.log("ok cli: vault, permissions, service addresses and input errors");
 } finally {
   rmSync(root, { recursive: true });
 }
