@@ -1,9 +1,11 @@
 #![forbid(unsafe_code)]
 
+mod front;
 mod http;
 mod indexer;
 mod ledger;
 mod mock;
+mod outage;
 mod process;
 mod relayer;
 mod wallet;
@@ -118,6 +120,15 @@ async fn main() {
             relayer::check_limits(&site("limits", STUB).await).await
         }),
         timed("indexer", async { indexer::check(&site("indexer", STUB).await).await }),
+        timed("outage start", async {
+            outage::check_first_server(&mut site("outage-start", STUB).await).await
+        }),
+        timed("outage relayer", async {
+            outage::check_relayer(&mut site("outage-relayer", STUB).await).await
+        }),
+        timed("outage indexer", async {
+            outage::check_indexer(&mut site("outage-indexer", STUB).await).await
+        }),
         timed("wallet", async { wallet::check(&site("wallet", REAL).await).await }),
     );
     let (secrets, logs) = check_secrecy(&root);

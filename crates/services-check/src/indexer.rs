@@ -16,17 +16,17 @@ use crate::process::Service;
 use crate::relayer::check_transport;
 use crate::world::{SWAP_RATE, Site, TOKEN, Terms, XLM};
 
-const AMOUNT: u64 = 10_000_000;
+pub const AMOUNT: u64 = 10_000_000;
 const LIMIT: Duration = Duration::from_secs(15);
 const POLL: Duration = Duration::from_millis(20);
 const EVENTS_PER_RPC_PAGE: usize = 1000;
 const CHUNK_LEAVES: u32 = 64;
 
-async fn status(service: &Service) -> Result<StatusResponse, ErrorCode> {
+pub async fn status(service: &Service) -> Result<StatusResponse, ErrorCode> {
     get(&service.url, STATUS_PATH).await
 }
 
-async fn wait_synced(site: &Site, service: &Service) -> StatusResponse {
+pub async fn wait_synced(site: &Site, service: &Service) -> StatusResponse {
     let next_index = site.next_index().await;
     let started = Instant::now();
     loop {
@@ -40,7 +40,7 @@ async fn wait_synced(site: &Site, service: &Service) -> StatusResponse {
     }
 }
 
-async fn wait_log(service: &Service, expected: &str) {
+pub async fn wait_log(service: &Service, expected: &str) {
     let started = Instant::now();
     while !service.log().contains(expected) {
         assert!(started.elapsed() < LIMIT, "{expected:?} is not in {}", service.log());
@@ -87,7 +87,7 @@ fn root_of(leaves: &[Hex32]) -> Hex32 {
     Hex32(encode_digest(&tree.root()))
 }
 
-async fn check_served(site: &Site, service: &Service, first_event: u32) -> Vec<PoolEvent> {
+pub async fn check_served(site: &Site, service: &Service, first_event: u32) -> Vec<PoolEvent> {
     let status = wait_synced(site, service).await;
     assert_eq!(status.network.0, site.context.network);
     assert_eq!(status.pool, site.pool);
@@ -202,7 +202,7 @@ async fn check_ranges(site: &Site, service: &Service) {
     assert_eq!(all_events(service, 1).await, all_events(service, 256).await);
 }
 
-async fn add_noise(site: &Site) {
+pub async fn add_noise(site: &Site) {
     let pool = site.pool.clone();
     site.mock
         .run(move |ledger| {

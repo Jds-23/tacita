@@ -175,6 +175,7 @@ pub struct Site {
     pub pair: String,
     pub tokens: [String; 2],
     pub user: Key,
+    pub servers: Vec<String>,
 }
 
 struct Deployed {
@@ -273,6 +274,7 @@ impl Site {
                 pool: parse(&deployed.pool),
                 verifier: parse(&deployed.verifier),
             },
+            servers: vec![format!("{}/?key={RPC_KEY}", mock.url)],
             mock,
             directory,
             deployment,
@@ -286,7 +288,7 @@ impl Site {
     }
 
     pub fn rpc_url(&self) -> String {
-        format!("{}/?key={RPC_KEY}", self.mock.url)
+        self.servers.join(" ")
     }
 
     pub async fn invoke(&self, contract: &str, function: &str, arguments: Vec<ScVal>) -> Result<ScVal, String> {
