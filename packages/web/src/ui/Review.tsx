@@ -202,6 +202,7 @@ export function Review({ session, snapshot, intent, onClose }: ReviewProps) {
           {stage.kind === "running" && (
             <div role="status">
               <Steps plan={stage.plan} step={stage.step} />
+              {stage.step === "sign" && <p className="hint steps-note">Confirm in the {WALLET_NAME} window. If {WALLET_NAME} is locked, it asks for its password first.</p>}
               {stage.step === "confirm" && <p className="hint steps-note">You can close this. Your balance updates when the pool shows the transaction.</p>}
             </div>
           )}
