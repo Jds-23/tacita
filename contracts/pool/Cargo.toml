@@ -1,0 +1,19 @@
+[package]
+name = "pool"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true, features = ["alloc"] }
+p3-field = { workspace = true }
+p3-koala-bear = { workspace = true }
+spec = { path = "../../crates/spec" }
+statement = { path = "../../crates/statement" }
+
+[build-dependencies]
+spec = { path = "../../crates/spec" }

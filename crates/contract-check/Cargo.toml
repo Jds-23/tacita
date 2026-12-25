@@ -1,0 +1,16 @@
+[package]
+name = "contract-check"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+pool = { path = "../../contracts/pool" }
+hostile = { path = "../../contracts/hostile" }
+stub-verifier = { path = "../../contracts/stub-verifier" }
+spec = { path = "../spec" }
+p3-field = { workspace = true }
+p3-koala-bear = { workspace = true }
+p3-symmetric = { workspace = true }
+wasmparser = "=0.116.1"

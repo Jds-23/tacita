@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+artifacts=target/wasm32v1-none/contract
+for package in pool adapter stub-verifier hostile; do
+  stellar contract build --package "$package" --profile contract >/dev/null
+done
+for package in pool adapter verifier; do
+  if cargo tree --package "$package" --edges normal,build --target all | grep -Eq "stub-verifier|hostile"; then
+    echo "$package depends on a test contract" >&2
+    exit 1
+  fi
+done
+cargo run --release --package contract-check -- check "$artifacts"
+if cargo run --quiet --release --package contract-check -- refuse-stub "$artifacts/stub_verifier.wasm" 2>/dev/null; then
+  echo "the stub verifier was not refused" >&2
+  exit 1
+fi
+cargo fmt --all --check
+echo "check-contracts passed"
