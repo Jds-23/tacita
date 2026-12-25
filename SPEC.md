@@ -68,7 +68,7 @@ Every proof derives its salt and mask seeds inside the prover, with HKDF-SHA256 
 
 - Seed: 32 random bytes, never derived from a wallet signature. HKDF-SHA256, salt `network_id || pool strkey`, labels `spend`, `nullifier`, `blinding` and `encryption`. Field keys are 64 bytes through `reduce_digest`.
 - Envelope: HPKE base mode, X-Wing (ML-KEM-768 + X25519), HKDF-SHA256, ChaCha20-Poly1305. `info = "pqswap/note/v1" || network_id || pool strkey`, `aad = commitment`. Plaintext, 81 bytes: version u8, asset u32 BE, value u64 BE, blinding 32, memo 36. Ciphertext 1120 + 97 = 1217 bytes. The pool rejects any other length.
-- Address: `owner (32) || X-Wing public key (1216)`; its ID is SHA-256 of `"pqswap/address/v1"` and those bytes.
+- Address, version 2: `version (1) || pool tag (8) || owner (32) || X-Wing public key (1216) || checksum (8)`, as unpadded base64url. The pool tag is the first 8 bytes of `SHA-256(network_id || pool strkey)`. The ID is SHA-256 of `"pqswap/address/v2"`, the tag, the owner and the key; the checksum is its first 8 bytes. A wallet refuses an address with another tag or version. `vectors/address.json` holds an example.
 - Deposit, change and swap outputs go to oneself with blindings derived from the seed (`label || first nullifier || output index`, or `deposit || counter`), so they need no envelope.
 - Recipients recompute the commitment and ignore any mismatch silently.
 - Holding `authority`, `nullifier_key`, the blinding key and the decryption key views everything and cannot spend.

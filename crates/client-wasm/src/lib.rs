@@ -2,9 +2,11 @@
 
 mod view;
 
+use core::any::Any;
+
 use api::encoding::{Amount, Hex32, encode_hex};
 use api::pool::SpendCall;
-use client::address::Address;
+use client::address::{Address, AddressError};
 use client::context::StellarAddress;
 use client::history::memo_from_text;
 use client::keys::{Keys, SEED_BYTES, Seed, SpendKey, ViewingKey};
@@ -28,9 +30,29 @@ impl From<Failure> for JsValue {
     }
 }
 
-impl<E: std::error::Error> From<E> for Failure {
+fn code(error: &dyn Any) -> Option<&'static str> {
+    if let Some(error) = error.downcast_ref::<AddressError>() {
+        return match error {
+            AddressError::WrongPool => Some("wrong_pool"),
+            AddressError::Version => Some("old_address"),
+            _ => Some("invalid_address"),
+        };
+    }
+    match error.downcast_ref::<RequestError>()? {
+        RequestError::AnotherPool => Some("wrong_pool"),
+        RequestError::NeedsConsolidation { .. } => Some("needs_consolidation"),
+        RequestError::Insufficient { .. } => Some("insufficient"),
+        _ => None,
+    }
+}
+
+impl<E: std::error::Error + 'static> From<E> for Failure {
     fn from(error: E) -> Self {
-        Self(js_sys::Error::new(&error.to_string()).into())
+        let value: JsValue = js_sys::Error::new(&error.to_string()).into();
+        if let Some(code) = code(&error) {
+            let _ = js_sys::Reflect::set(&value, &"code".into(), &code.into());
+        }
+        Self(value)
     }
 }
 
@@ -63,8 +85,12 @@ pub fn generate_seed() -> Result<String, Failure> {
 }
 
 #[wasm_bindgen(js_name = addressId)]
-pub fn address_id(address: &str) -> Result<String, Failure> {
-    Ok(encode_hex(Address::from_text(address)?.id()))
+pub fn address_id(
+    #[wasm_bindgen(unchecked_param_type = "PoolConfig")] config: JsValue,
+    address: &str,
+) -> Result<String, Failure> {
+    let context = read::<view::PoolConfig>(config)?.context()?;
+    Ok(encode_hex(Address::from_text(address, &context)?.id()))
 }
 
 #[wasm_bindgen]
@@ -242,7 +268,7 @@ impl Wallet {
         memo: &str,
         #[wasm_bindgen(unchecked_param_type = "Terms")] terms: JsValue,
     ) -> Result<UnprovenSpend, Failure> {
-        let recipient = Address::from_text(recipient)?;
+        let recipient = Address::from_text(recipient, self.inner.context())?;
         let memo = memo_from_text(memo).ok_or_else(|| message("memo is longer than 36 bytes"))?;
         let terms = read::<view::Terms>(terms)?.parse()?;
         self.unproven(|wallet, spend| {

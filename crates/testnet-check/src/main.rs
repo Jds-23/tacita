@@ -422,7 +422,8 @@ impl Session {
         }
 
         let memo = memo_from_text("testnet").context("memo")?;
-        let recipient = Address::from_text(&bob.wallet.address().to_text()).map_err(|_| anyhow!("address"))?;
+        let recipient =
+            Address::from_text(&bob.wallet.address().to_text(), &self.context).map_err(|_| anyhow!("address"))?;
         let terms = self.terms(&relayer, 0)?;
         let transfer = alice
             .wallet

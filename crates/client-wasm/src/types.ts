@@ -87,6 +87,8 @@ export interface Pending {
   used_first: Hex[];
 }
 
+export type FailureCode = "wrong_pool" | "old_address" | "invalid_address" | "needs_consolidation" | "insufficient";
+
 export interface Terms {
   relayer: string;
   fee: Amount;

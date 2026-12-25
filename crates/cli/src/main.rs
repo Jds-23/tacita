@@ -16,7 +16,7 @@ use api::encoding::{decode_hex_array, encode_hex};
 use api::relayer::QuoteRequest;
 use clap::{Args, Parser, Subcommand};
 use client::address::Address;
-use client::context::StellarAddress;
+use client::context::{PoolContext, StellarAddress};
 use client::history::{HistoryEntry, HistoryKind, memo_from_text, memo_to_text};
 use client::keys::Seed;
 use client::request::SwapOrder;
@@ -227,7 +227,7 @@ fn run(command: Command, mut session: Session, deployment: &Deployment) -> Resul
         } => {
             let asset = deployment.asset(&asset)?;
             let units = amount::parse(&amount, asset.decimals)?;
-            let recipient = read_address(&to, id.as_deref())?;
+            let recipient = read_address(&to, id.as_deref(), session.wallet.context())?;
             let memo = memo_from_text(&memo).context("memo is longer than 36 bytes")?;
             let route = route(&delivery, 0)?;
             merge(&mut session, &route, &delivery, (asset.id, units))?;
@@ -321,12 +321,13 @@ fn run(command: Command, mut session: Session, deployment: &Deployment) -> Resul
     Ok(())
 }
 
-fn read_address(text: &str, id: Option<&str>) -> Result<Address> {
+fn read_address(text: &str, id: Option<&str>, context: &PoolContext) -> Result<Address> {
     let address = match text.strip_prefix('@') {
         Some(path) => {
-            Address::from_text(&std::fs::read_to_string(path).with_context(|| format!("cannot read {path}"))?)?
+            let text = std::fs::read_to_string(path).with_context(|| format!("cannot read {path}"))?;
+            Address::from_text(&text, context)?
         }
-        None => Address::from_text(text)?,
+        None => Address::from_text(text, context)?,
     };
     match id {
         Some(id) => {

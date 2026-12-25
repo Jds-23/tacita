@@ -16,7 +16,7 @@ fn main() {
         serde_json::from_str(&text).unwrap_or_else(|error| panic!("{path}: {error}"))
     };
     let document = std::fs::read_to_string(format!("{directory}/../docs/api.md")).expect("docs/api.md");
-    let checks: [(&str, &dyn Fn() -> String); 11] = [
+    let checks: [(&str, &dyn Fn() -> String); 12] = [
         ("spec vectors", &|| spec_vectors::run(&read("spec.json"))),
         ("ml-kem-768 acvp", &|| standards::ml_kem(&read("ml-kem-768.json"))),
         ("x-wing draft", &|| standards::x_wing(&read("xwing.json"))),
@@ -24,6 +24,7 @@ fn main() {
         ("api document", &|| documents::run(&document)),
         ("tree", &trees::run),
         ("envelopes", &envelopes::run),
+        ("address vector", &|| envelopes::address_vector(&read("address.json"))),
         ("sequence and recovery", &scenario::sequence),
         ("tampering", &scenario::tampering),
         ("random operations", &scenario::random_operations),

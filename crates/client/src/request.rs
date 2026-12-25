@@ -38,6 +38,7 @@ pub enum RequestError {
     Envelope(EnvelopeError),
     MalformedCall,
     TooManyDuplicates,
+    AnotherPool,
     RandomnessUnavailable,
 }
 
@@ -64,6 +65,7 @@ impl fmt::Display for RequestError {
             Self::Envelope(error) => error.fmt(formatter),
             Self::MalformedCall => formatter.write_str("call has a malformed field"),
             Self::TooManyDuplicates => formatter.write_str("every swap output for this note was already inserted"),
+            Self::AnotherPool => formatter.write_str("the recipient address belongs to another pool or network"),
             Self::RandomnessUnavailable => RandomnessUnavailable.fmt(formatter),
         }
     }
@@ -317,6 +319,9 @@ impl Wallet {
     ) -> Result<UnprovenSpend, RequestError> {
         if terms.fee != 0 {
             return Err(RequestError::FeeTooHigh);
+        }
+        if !recipient.belongs_to(self.context()) {
+            return Err(RequestError::AnotherPool);
         }
         let inputs = self.inputs(selected, asset)?;
         let change = inputs.change(amount)?;

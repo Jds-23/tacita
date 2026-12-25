@@ -149,7 +149,7 @@ pub fn sequence() -> String {
     }
     assert_eq!(alice.balance(1), 750);
     let memo = memo_from_text("rent \u{202e}").expect("memo fits");
-    let bob_address = Address::from_text(&bob.wallet.address().to_text()).expect("address text");
+    let bob_address = Address::from_text(&bob.wallet.address().to_text(), &context(1)).expect("address text");
     let transfer = alice
         .wallet
         .prepare_transfer(&alice.spend, &bob_address, (1, 420), &memo, &terms(&pool, 0))
@@ -854,6 +854,11 @@ pub fn browser_fixture() -> serde_json::Value {
         "receiver_seed": *receiver.seed.to_text(),
         "batch": pool.batch(0),
         "balances": balances,
+        "other_config": {
+            "network_id": encode_hex(&context.network),
+            "pool": OTHER_POOL,
+            "verifier": context.verifier.to_string(),
+        },
         "relayer": RELAYER,
         "recipient": RECIPIENT,
         "adapter": ADAPTER,

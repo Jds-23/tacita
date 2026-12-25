@@ -144,7 +144,7 @@ const handlers = (enter: (stage: ProvingStage) => void): WalletApi => ({
     return snapshot();
   },
   funding: async (asset, units) => current().wallet.funding(asset, units),
-  addressId: async (address) => addressId(address),
+  addressId: async (address) => addressId(poolConfig, address),
   prepareDeposit: async (asset, units) => current().wallet.prepareDeposit(asset, units),
   reserveDeposit: async (counter, expiryLedger) => {
     current().wallet.reserveDeposit(counter, expiryLedger);

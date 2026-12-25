@@ -138,7 +138,7 @@ fn unsolicited(asset: u32, amount: u64) -> HistoryKind {
 impl Wallet {
     pub fn new(context: PoolContext, viewing: ViewingKey) -> Self {
         let mut wallet = Self {
-            address: Address::derive(&viewing),
+            address: Address::derive(&viewing, &context),
             opener: Opener::new(&context, decryption_key(&viewing)),
             context,
             viewing,

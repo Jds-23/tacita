@@ -1,8 +1,9 @@
 use std::time::Instant;
 
-use api::encoding::{Hex32, HexBytes};
+use api::encoding::{Hex32, HexBytes, decode_hex_array, encode_hex};
 use api::pool::{EventBody, PoolEvent};
 use client::address::{Address, AddressError};
+use client::context::{PoolContext, StellarAddress};
 use client::envelope::{ENVELOPE_BYTES, EnvelopeError, NotePlaintext, seal};
 use client::keys::{Keys, Seed};
 use client::note::commit;
@@ -13,9 +14,10 @@ use p3_field::PrimeField32;
 use p3_koala_bear::KoalaBear;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
+use serde_json::Value;
 use spec::note::{self, decode_digest, encode_digest};
 
-use crate::pool::context;
+use crate::pool::{VERIFIER, context};
 use crate::trees::random_digest;
 
 const ROUNDS: usize = 32;
@@ -70,30 +72,45 @@ fn rejected(commitment: [u8; 32], envelope: Vec<u8>) {
     assert!(receiver.balances().is_empty() && receiver.notes().is_empty() && receiver.history().is_empty());
 }
 
-fn addresses(address: &Address) {
+pub fn address_vector(vector: &Value) -> String {
+    let field = |name: &str| vector[name].as_str().expect(name);
+    let context = PoolContext {
+        network: decode_hex_array(field("network_id")).expect("network"),
+        pool: StellarAddress::parse_contract(field("pool")).expect("pool"),
+        verifier: StellarAddress::parse_contract(VERIFIER).expect("verifier"),
+    };
+    let seed = Seed::from_text(field("seed")).expect("seed");
+    let address = Address::derive(&Keys::derive(&seed, &context).viewing, &context);
+    assert_eq!(address.to_text(), field("address"));
+    assert_eq!(encode_hex(address.id()), field("address_id"));
+    assert_eq!(Address::from_text(field("address"), &context), Ok(address));
+    "one address of version 2".to_owned()
+}
+
+fn addresses(address: &Address, context: &PoolContext) {
     let text = address.to_text();
-    assert_eq!(Address::from_text(&text).as_ref(), Ok(address));
+    assert_eq!(Address::from_text(&text, context).as_ref(), Ok(address));
     let bytes = address.to_bytes();
-    assert_eq!(Address::from_bytes(&bytes[1..]), Err(AddressError::Length));
+    assert_eq!(Address::from_bytes(&bytes[1..], context), Err(AddressError::Length));
     for position in 0..text.len() {
         let mut changed = text.as_bytes().to_vec();
         changed[position] = if changed[position] == b'A' { b'B' } else { b'A' };
-        assert!(Address::from_text(std::str::from_utf8(&changed).expect("ascii")).is_err());
+        assert!(Address::from_text(std::str::from_utf8(&changed).expect("ascii"), context).is_err());
     }
     let mut invalid = bytes;
     invalid[..4].copy_from_slice(&KoalaBear::ORDER_U32.to_le_bytes());
-    assert_eq!(Address::from_bytes(&invalid), Err(AddressError::Owner));
+    assert_eq!(Address::from_bytes(&invalid, context), Err(AddressError::Owner));
     let mut invalid = bytes;
     invalid[32..35].fill(0xff);
-    assert_eq!(Address::from_bytes(&invalid), Err(AddressError::EncryptionKey));
+    assert_eq!(Address::from_bytes(&invalid, context), Err(AddressError::EncryptionKey));
 }
 
 pub fn run() -> String {
     let mut random = StdRng::seed_from_u64(2);
     let receiver = wallet(2, 1);
     let recipient = receiver.address().clone();
-    addresses(&recipient);
     let pool = *receiver.context();
+    addresses(&recipient, &pool);
     for _ in 0..ROUNDS {
         let plaintext = plaintext(3, random.next_u64() | 1, &mut random);
         let commitment = commitment(&recipient, &plaintext);
