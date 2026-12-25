@@ -1,0 +1,10 @@
+#![forbid(unsafe_code)]
+
+pub mod chain;
+pub mod deployment;
+pub mod event;
+pub mod log;
+pub mod rpc;
+pub mod web;
+
+pub use stellar_xdr as xdr;
