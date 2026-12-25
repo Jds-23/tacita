@@ -1,6 +1,6 @@
-# Relayer and indexer
+# Relayer, faucet and indexer
 
-Two optional, untrusted services for testnet. `docs/api.md` describes their HTTP interface. Neither receives keys or witness data.
+Three optional, untrusted services for testnet. `docs/api.md` describes their HTTP interface. None of them receives keys or witness data.
 
 ## Run
 
@@ -8,7 +8,7 @@ Two optional, untrusted services for testnet. `docs/api.md` describes their HTTP
 scripts/services
 ```
 
-The first run creates `.services/relayer.secret` (mode 0600) and prints the address to fund. The next run starts the indexer on `127.0.0.1:8701` and the relayer on `127.0.0.1:8702`. Ctrl-C stops both; the relayer first finishes the transactions it has sent, which can take up to 90 seconds.
+The first run creates `.services/relayer.secret` (mode 0600) and prints the address to fund. The next run starts the indexer on `127.0.0.1:8701` and the relayer on `127.0.0.1:8702`. `scripts/demo` also starts the faucet on `127.0.0.1:8703`. Ctrl-C stops them; the relayer first finishes the transactions it has sent, which can take up to 90 seconds.
 
 At startup the relayer sends one transaction from its own account when channel accounts or trustlines are missing. With the shipped policy the first start moves 80 XLM into four channel accounts.
 
@@ -25,12 +25,17 @@ At startup the relayer sends one transaction from its own account when channel a
 | `PQSWAP_RELAYER_SECRET` | unset; replaces the file |
 | `PQSWAP_RELAYER_JOURNAL` | `.services/submissions.sqlite` |
 | `PQSWAP_RELAYER_SPONSOR_FILE` | `.services/sponsor.json` |
+| `PQSWAP_FAUCET_LISTEN` | `127.0.0.1:8703` |
+| `PQSWAP_FAUCET_POLICY` | `scripts/faucet-policy.json` |
+| `PQSWAP_FAUCET_SECRET_FILE` | `.services/faucet.secret` |
+| `PQSWAP_FAUCET_JOURNAL` | `.services/deposits-<pool address>.sqlite` |
+| `PQSWAP_FRIENDBOT_URL` | `https://friendbot.stellar.org` |
 
-Neither service speaks TLS. Behind a proxy, limit clients in the proxy: the relayer sees only the proxy's address.
+No service speaks TLS. Behind a proxy, limit clients in the proxy: the relayer and the faucet see only the proxy's address.
 
 ## RPC servers
 
-Both services use the first server of the list that works and return to an earlier one once it answers again. The log names servers by position, because a URL can hold a key.
+All three services use the first server of the list that works and return to an earlier one once it answers again. The log names servers by position, because a URL can hold a key.
 
 - A server is checked before use and every 10 seconds while in use: it must serve the right network and be at most 6 ledgers behind the highest ledger any server reported in the last 90 seconds. If its last ledger is more than 60 seconds old, or it does not say, the others are asked too.
 - A server that fails, times out after 10 seconds or sends an answer that cannot be decoded is left for 15 seconds, then for up to 60. If none is left, all are checked again on every request. Requests that wait for the same check share its result.
@@ -58,6 +63,16 @@ Policy, in stroops unless named otherwise:
 
 A withdrawal or swap that fails on chain pays no fee, so the relayer loses the network cost. Only the submission rate limit bounds this.
 
+## Faucet
+
+- Pays 100 XLM per request from its own account as a normal pool deposit, so the wallet gets a private note and needs no Stellar account. The amount is fixed in the code. It refuses to start on any network except testnet.
+- `target/release/faucet` creates its key (mode 0600) and funds the account through friendbot on the first start, and asks friendbot again when the balance falls below `low_balance_stroops`.
+- Pays one deposit at a time, about one per ledger. `waiting` limits the queue.
+- The same `inner` is never paid twice. The journal remembers it, and because the amount is fixed, the pool also refuses the repeated note if the journal is lost.
+- A second transaction for an `inner` is built only after the first was refused, failed, or expired unseen. A restart follows unfinished deposits before it accepts requests for them.
+- `deposits_per_day.total` counts pending and landed deposits per UTC day in the journal, which survives restarts. Attempts that end without a deposit are not counted there.
+- `deposits_per_day.client` is kept in memory and counts every attempt that reached signing. It refills evenly over 24 hours, so one client can get up to twice the number in a day, and a restart resets it. On one computer every browser is the same client.
+
 ## Indexer
 
 - Reads pool events from RPC, rebuilds the tree and serves it only while its root equals the pool's root. During an outage of all RPC servers it keeps serving the last verified state.
@@ -72,4 +87,4 @@ A withdrawal or swap that fails on chain pays no fee, so the relayer loses the n
 
 ## Logs
 
-Logs hold operation names, results, fee limits, ledger numbers and the relayer's address. They hold no request bodies, transaction hashes, nullifiers, recipients or client addresses.
+Logs hold operation names, results, fee limits, ledger numbers and the relayer's or faucet's address. They hold no request bodies, transaction hashes, nullifiers, recipients or client addresses.
