@@ -12,4 +12,4 @@ prover = { path = "../prover" }
 spec = { path = "../spec" }
 p3-field = { workspace = true }
 getrandom = { version = "0.4.4", features = ["wasm_js"] }
-wasm-bindgen = "0.2.131"
+wasm-bindgen = "=0.2.130"

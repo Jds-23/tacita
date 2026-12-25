@@ -7,15 +7,15 @@ version="$(cargo metadata --format-version 1 --locked | node -e '
   process.stdin.on("data", (chunk) => (text += chunk)).on("end", () => {
     console.log(JSON.parse(text).packages.find(({ name }) => name === "wasm-bindgen").version);
   });')"
-tools="$PWD/target/tools"
-if [[ "$("$tools/bin/wasm-bindgen" --version 2>/dev/null)" != "wasm-bindgen $version" ]]; then
-  cargo install --quiet --locked --root "$tools" --target-dir target/tools-build --version "$version" wasm-bindgen-cli
+export PATH="$PWD/target/tools/bin:$PATH"
+if [[ "$(wasm-bindgen --version 2>/dev/null || true)" != "wasm-bindgen $version" ]]; then
+  cargo install --quiet --locked --root target/tools --target-dir target/tools-build --version "$version" wasm-bindgen-cli
   rm -rf target/tools-build
 fi
 export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-C target-feature=+simd128"
 export CARGO_PROFILE_RELEASE_STRIP=debuginfo
 cargo build --release --package browser --target wasm32-unknown-unknown --locked
-"$tools/bin/wasm-bindgen" target/wasm32-unknown-unknown/release/browser.wasm --target web --remove-name-section --out-dir "$package/src/wasm"
+wasm-bindgen target/wasm32-unknown-unknown/release/browser.wasm --target web --remove-name-section --out-dir "$package/src/wasm"
 cd "$package"
 bun install --frozen-lockfile
 rm -rf dist
