@@ -287,6 +287,10 @@ impl Site {
         }
     }
 
+    pub fn friendbot_url(&self) -> String {
+        format!("{}/friendbot", self.mock.url)
+    }
+
     pub fn rpc_url(&self) -> String {
         self.servers.join(" ")
     }

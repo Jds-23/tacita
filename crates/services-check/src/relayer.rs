@@ -173,7 +173,7 @@ pub async fn wait_landed(site: &Site, call: &SpendCall) -> String {
     }
 }
 
-async fn wait_closed(site: &Site, count: usize) {
+pub async fn wait_closed(site: &Site, count: usize) {
     let started = std::time::Instant::now();
     while closed_count(site).await < count {
         assert!(started.elapsed() < WAIT_LIMIT, "no transaction was closed");
@@ -701,7 +701,7 @@ pub async fn check_requests(site: &Site) {
     let setup = Setup::new(site, "requests", |_| {}).await;
     let service = setup.start(site).await;
     assert!(service.log().contains(&format!("after {} operations", CHANNELS + 1)));
-    let slow = tokio::spawn(slow_request(service.url.clone()));
+    let slow = tokio::spawn(slow_request(service.url.clone(), SUBMIT_PATH));
     check_quotes(site, &setup, &service).await;
     let spent = check_spends(site, &setup, &service).await;
     check_duplicates(site, &service).await;
@@ -715,10 +715,10 @@ pub async fn check_requests(site: &Site) {
     service.kill().await;
 }
 
-async fn slow_request(url: String) {
+pub async fn slow_request(url: String, path: &str) {
     let address = url.strip_prefix("http://").expect("local URL");
     let mut stream = tokio::net::TcpStream::connect(address).await.expect("connection");
-    let head = format!("POST {SUBMIT_PATH} HTTP/1.1\r\nhost: {address}\r\ncontent-length: 1000\r\n\r\n{{");
+    let head = format!("POST {path} HTTP/1.1\r\nhost: {address}\r\ncontent-length: 1000\r\n\r\n{{");
     stream.write_all(head.as_bytes()).await.expect("head is sent");
     let mut answer = vec![0; 1024];
     let read = tokio::time::timeout(Duration::from_secs(15), stream.read(&mut answer));

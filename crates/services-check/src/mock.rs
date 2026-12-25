@@ -2,10 +2,12 @@ use std::net::SocketAddr;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use axum::extract::State;
-use axum::routing::post;
+use axum::extract::{Query, State};
+use axum::http::StatusCode;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
+use services::xdr::ScAddress;
 use tokio::sync::oneshot;
 
 use crate::ledger::Ledger;
@@ -52,6 +54,22 @@ async fn answer(State(mock): State<Mock>, Json(request): Json<Value>) -> Json<Va
     })
 }
 
+#[derive(serde::Deserialize)]
+struct Funding {
+    addr: String,
+}
+
+async fn friendbot(State(mock): State<Mock>, Query(funding): Query<Funding>) -> StatusCode {
+    let Ok(ScAddress::Account(account)) = funding.addr.parse() else {
+        return StatusCode::BAD_REQUEST;
+    };
+    if mock.run(move |ledger| ledger.friendbot(&account)).await {
+        StatusCode::OK
+    } else {
+        StatusCode::BAD_REQUEST
+    }
+}
+
 impl Mock {
     pub async fn start(settings: String) -> Self {
         let (jobs, received) = mpsc::channel();
@@ -68,6 +86,7 @@ impl Mock {
         };
         let router = Router::new()
             .route("/", post(answer))
+            .route("/friendbot", get(friendbot))
             .layer(axum::extract::DefaultBodyLimit::max(8 << 20))
             .with_state(mock.clone());
         tokio::spawn(async move { axum::serve(listener, router).await });

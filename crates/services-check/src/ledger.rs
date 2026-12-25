@@ -164,6 +164,8 @@ pub struct Ledger {
     pub authorization: Authorization,
     pub other_root: Option<[u8; 32]>,
     pub is_down: bool,
+    pub is_friendbot_down: bool,
+    pub fundings: usize,
     pub is_other_network: bool,
     pub lost_replies: usize,
     pub busy_replies: usize,
@@ -268,6 +270,8 @@ impl Ledger {
             authorization: Authorization::Honest,
             other_root: None,
             is_down: false,
+            is_friendbot_down: false,
+            fundings: 0,
             is_other_network: false,
             lost_replies: 0,
             busy_replies: 0,
@@ -352,6 +356,18 @@ impl Ledger {
 
     pub fn fund(&mut self, id: &AccountId) {
         self.create_account(id, FUNDED_STROOPS);
+    }
+
+    pub fn friendbot(&mut self, id: &AccountId) -> bool {
+        if self.is_friendbot_down || self.balance(id) >= FUNDED_STROOPS {
+            return false;
+        }
+        match self.account(id) {
+            Some(account) => self.set_balance(id, account.balance + FUNDED_STROOPS),
+            None => self.fund(id),
+        }
+        self.fundings += 1;
+        true
     }
 
     pub fn invoke(&mut self, source: &AccountId, function: HostFunction) -> Result<ScVal, String> {

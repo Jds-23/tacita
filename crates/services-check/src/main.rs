@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod faucet;
 mod front;
 mod http;
 mod indexer;
@@ -129,6 +130,7 @@ async fn main() {
         timed("outage indexer", async {
             outage::check_indexer(&mut site("outage-indexer", STUB).await).await
         }),
+        timed("faucet", async { faucet::check(&site("faucet", STUB).await).await }),
         timed("wallet", async { wallet::check(&site("wallet", REAL).await).await }),
     );
     let (secrets, logs) = check_secrecy(&root);
