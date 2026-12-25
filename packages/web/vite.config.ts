@@ -24,7 +24,7 @@ function testRunTransaction(step: string): string {
 
 function contentPolicy(): string {
   const scriptHash = createHash("sha256").update(THEME_SCRIPT).digest("base64");
-  const origins = [deployment.rpc_url, relayerUrl, indexerUrl].map((url) => new URL(url).origin);
+  const origins = [...deployment.rpc_urls, relayerUrl, indexerUrl].map((url) => new URL(url).origin);
   return [
     "default-src 'self'",
     `script-src 'self' 'wasm-unsafe-eval' 'sha256-${scriptHash}'`,

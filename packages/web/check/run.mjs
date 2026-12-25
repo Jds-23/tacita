@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { extname, join, normalize } from "node:path";
 import { chromium } from "playwright-core";
 import * as flows from "./flows.mjs";
+import { checkOutages, stellarServers } from "./outage.mjs";
 
 const PACKAGE = new URL("..", import.meta.url).pathname;
 const DIST = join(PACKAGE, "dist");
@@ -82,11 +83,11 @@ async function forward(route, target) {
   await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
 }
 
-async function productionPage(browser, url, { extension } = {}) {
+async function productionPage(browser, url, { extension, stellar = stellarServers(deployment, FIXTURE_URL) } = {}) {
   const context = await browser.newContext({ viewport: DESKTOP, permissions: [] });
   await context.route((target) => target.origin !== new URL(url).origin && !target.protocol.startsWith("data"), (route) => {
     const target = new URL(route.request().url());
-    if (target.origin === new URL(deployment.rpc_url).origin) return forward(route, `${FIXTURE_URL}/rpc`);
+    if (stellar.serves(target.origin)) return stellar.answer(route);
     if (["8701", "8702"].includes(target.port)) return forward(route, `${FIXTURE_URL}${target.pathname}${target.search}`);
     return route.abort();
   });
@@ -101,7 +102,7 @@ const pageErrors = [];
 function watchErrors(page) {
   page.on("pageerror", (error) => pageErrors.push(String(error)));
   page.on("console", (message) => {
-    if (message.type() === "error" && !/status of (400|503)/.test(message.text())) pageErrors.push(message.text());
+    if (message.type() === "error" && !/status of (400|503)|net::ERR_CONNECTION_REFUSED/.test(message.text())) pageErrors.push(message.text());
   });
 }
 
@@ -208,6 +209,13 @@ async function checkProduction(browser) {
   await isolated.locator('.sync[data-state="failed"]').waitFor();
   await setOutage("indexer", false);
   report("missing chain history is reported");
+
+  await checkOutages({
+    openPage: (stellar) => productionPage(browser, url, { extension, stellar }),
+    servers: () => stellarServers(deployment, FIXTURE_URL),
+    setOutage,
+    report,
+  });
   server.close();
 }
 

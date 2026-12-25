@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { describe } from "../amount";
 import { WALLET_NAME } from "../chain/account";
 import { disclose, settleDisclosure } from "../disclosure";
-import { messageOf } from "../errors";
+import { RECONNECTING, RECONNECT_MILLISECONDS, isOutage, messageOf } from "../errors";
 import { type Intent, type Plan, type Receipt, type Report, type Step, Waiting, deliver, planOperation, runOperation, stepsOf, watchSpend } from "../operation";
 import type { Session } from "../session";
 import type { Snapshot } from "../wallet/protocol";
@@ -12,7 +12,7 @@ import { Envelope, Postmark } from "./Envelope";
 import { CheckIcon } from "./icons";
 
 type Stage =
-  | { readonly kind: "planning" }
+  | { readonly kind: "planning"; readonly isReconnecting?: boolean }
   | { readonly kind: "ready"; readonly plan: Plan }
   | { readonly kind: "running"; readonly plan: Plan; readonly step: Step }
   | { readonly kind: "done"; readonly plan: Plan; readonly receipt: Receipt }
@@ -133,14 +133,32 @@ interface ReviewProps {
 export function Review({ session, snapshot, intent, onClose }: ReviewProps) {
   const [stage, setStage] = useState<Stage>({ kind: "planning" });
 
-  const plan = (): void => {
-    setStage({ kind: "planning" });
+  const retry = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const isOpen = useRef(true);
+
+  const attempt = (): void => {
     planOperation(session, intent).then(
       (ready) => setStage({ kind: "ready", plan: ready }),
-      (error: unknown) => setStage({ kind: "failed", error }),
+      (error: unknown) => {
+        if (!isOutage(error)) return setStage({ kind: "failed", error });
+        if (!isOpen.current) return;
+        setStage({ kind: "planning", isReconnecting: true });
+        retry.current = setTimeout(attempt, RECONNECT_MILLISECONDS);
+      },
     );
   };
-  useEffect(plan, []);
+  const plan = (): void => {
+    setStage({ kind: "planning" });
+    attempt();
+  };
+  useEffect(() => {
+    isOpen.current = true;
+    plan();
+    return () => {
+      isOpen.current = false;
+      clearTimeout(retry.current);
+    };
+  }, []);
 
   const run = async (ready: Plan, action: (report: Report) => Promise<Receipt>): Promise<void> => {
     try {
@@ -186,7 +204,7 @@ export function Review({ session, snapshot, intent, onClose }: ReviewProps) {
         />
         <div className="review-side">
           {stage.kind === "planning" && (
-            <p role="status">{intent.kind === "deposit" ? "Checking the account and the pool…" : "Checking the pool and asking the relayer for its terms…"}</p>
+            <p role="status">{stage.isReconnecting ? `${RECONNECTING}. This continues by itself.` : intent.kind === "deposit" ? "Checking the account and the pool…" : "Checking the pool and asking the relayer for its terms…"}</p>
           )}
           {stage.kind === "ready" && merges > 0 && (
             <p>

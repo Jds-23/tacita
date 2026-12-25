@@ -4,7 +4,7 @@ import { WALLET_FORMER_NAME, WALLET_NAME, WALLET_URL, WalletMissing, connectAcco
 import { type PriceQuote, quoteSwap } from "../chain/stellar";
 import { assetById, assets } from "../config";
 import { shorten } from "../disclosure";
-import { messageOf } from "../errors";
+import { RECONNECTING, RECONNECT_MILLISECONDS, isOutage, messageOf } from "../errors";
 import { minimumOutput } from "../operation";
 import type { Session } from "../session";
 import { ExplorerLink, Problem } from "./common";
@@ -69,6 +69,7 @@ function AmountField({ draft, available, change, label }: Omit<FormProps, "sessi
 type QuoteState =
   | { readonly kind: "none" }
   | { readonly kind: "loading" }
+  | { readonly kind: "reconnecting" }
   | { readonly kind: "ready"; readonly quote: PriceQuote }
   | { readonly kind: "failed"; readonly message: string };
 
@@ -82,12 +83,18 @@ function useQuote(draft: Draft): QuoteState {
     }
     let isCurrent = true;
     setState({ kind: "loading" });
-    const timer = setTimeout(() => {
+    const ask = (): void => {
       quoteSwap(draft.asset, draft.assetOut, units).then(
         (quote) => isCurrent && setState({ kind: "ready", quote }),
-        (error: unknown) => isCurrent && setState({ kind: "failed", message: messageOf(error) }),
+        (error: unknown) => {
+          if (!isCurrent) return;
+          if (!isOutage(error)) return setState({ kind: "failed", message: messageOf(error) });
+          setState({ kind: "reconnecting" });
+          timer = setTimeout(ask, RECONNECT_MILLISECONDS);
+        },
       );
-    }, QUOTE_DELAY_MILLISECONDS);
+    };
+    let timer = setTimeout(ask, QUOTE_DELAY_MILLISECONDS);
     return () => {
       isCurrent = false;
       clearTimeout(timer);
@@ -99,6 +106,7 @@ function useQuote(draft: Draft): QuoteState {
 function QuoteLines({ state, draft }: { state: QuoteState; draft: Draft }) {
   if (state.kind === "none") return <p className="quote-empty">Enter an amount to see the Soroswap price.</p>;
   if (state.kind === "loading") return <p className="quote-empty">Asking Soroswap for a price…</p>;
+  if (state.kind === "reconnecting") return <p className="quote-empty">{RECONNECTING}. The price follows.</p>;
   if (state.kind === "failed") return <Problem>{state.message}</Problem>;
   const { output, priceImpact } = state.quote;
   return (

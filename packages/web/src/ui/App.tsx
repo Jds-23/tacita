@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { contracts } from "../config";
+import { contracts, rpcHosts } from "../config";
+import { RECONNECTING } from "../errors";
 import { PRODUCT_NAME } from "../product";
 import type { Session, State, SyncState } from "../session";
 import { ExplorerLink, Problem } from "./common";
@@ -20,6 +21,7 @@ function toggleTheme(): void {
 }
 
 function syncText(sync: SyncState, ledger: number): string {
+  if (sync.kind === "reconnecting") return RECONNECTING;
   if (sync.kind === "failed") return "Not up to date";
   if (ledger === 0) return "Reading the pool";
   const source = sync.kind === "current" && sync.source === "Stellar RPC" ? ", history from RPC" : "";
@@ -36,7 +38,7 @@ function Masthead({ session, state, onShowSeed }: { session: Session; state: Sta
       <div className="masthead-actions">
         {state.phase === "open" && (
           <>
-            <span className="sync" data-state={state.sync.kind}>
+            <span className="sync" data-state={state.sync.kind} role={state.sync.kind === "reconnecting" ? "status" : undefined}>
               {syncText(state.sync, state.snapshot.ledger)}
             </span>
             <button type="button" className="quiet" onClick={onShowSeed}>
@@ -76,11 +78,13 @@ function Page({ session, state }: { session: Session; state: State }) {
               </button>
             </Problem>
           )}
-          <Desk session={session} snapshot={state.snapshot} />
+          <Desk session={session} snapshot={state.snapshot} isCurrent={state.sync.kind !== "failed" && state.sync.kind !== "reconnecting"} />
         </>
       );
   }
 }
+
+const [firstHost, ...backupHosts] = rpcHosts;
 
 function Footer() {
   return (
@@ -88,6 +92,11 @@ function Footer() {
       <p>
         <strong>Unaudited testnet prototype.</strong> Use test tokens only. Swaps hide who traded, not the assets, amounts or time. Stellar account signatures and
         consensus are not post-quantum.
+      </p>
+      <p>
+        <strong>Who sees you connect.</strong> This page reads Stellar through {firstHost}
+        {backupHosts.length > 0 && `, or through ${backupHosts.join(" or ")} when it does not answer`}. The server in use sees your IP address, the amounts you ask
+        prices for, the Stellar accounts you deposit from or withdraw to, and your signed deposits. The relayer sees your IP address and the spends you send it.
       </p>
       <p>
         <a href={GLOAM_URL} target="_blank" rel="noreferrer noopener">

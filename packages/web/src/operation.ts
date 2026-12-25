@@ -1,7 +1,8 @@
 import type { Transaction } from "@stellar/stellar-sdk";
 import { signWithAccount } from "./chain/account";
 import { type QuoteRequest, fetchTerms, isExpiryUsable, submitSpend } from "./chain/relayer";
-import { type PriceQuote, buildDeposit, hasFailed, pause, publicBalance, quoteSwap, sendSigned, swapRoute } from "./chain/stellar";
+import { type PriceQuote, Delivery, buildDeposit, publicBalance, quoteSwap, swapRoute } from "./chain/stellar";
+import { pause } from "./chain/servers";
 import { assetById } from "./config";
 import { NotLanded, messageOf } from "./errors";
 import type { Session } from "./session";
@@ -150,14 +151,16 @@ async function runDeposit(session: Session, plan: DepositPlan, report: Report): 
   const signed = await signWithAccount(plan.transaction.toXDR(), plan.intent.account);
   report("submit");
   await session.worker.call("reserveDeposit", plan.counter, plan.expiryLedger);
-  const hash = await sendSigned(plan.transaction, signed);
+  const delivery = new Delivery(plan.transaction, signed);
+  await delivery.send();
   report("confirm");
   const event = await watch(
     session,
     (entry) => entry.operation === "deposit" && entry.inner === plan.inner,
     plan.expiryLedger,
     async () => {
-      if (await hasFailed(hash)) throw new NotLanded("The transaction failed on the network. Nothing was moved.");
+      await delivery.checkFailure();
+      await delivery.send();
     },
   );
   return { transaction: event.transaction, ledger: event.ledger, proof: undefined };

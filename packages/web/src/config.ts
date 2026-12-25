@@ -13,9 +13,10 @@ const EXPLORER_URL = "https://stellar.expert/explorer/testnet";
 
 export const isFixture = __FIXTURE__;
 export const endpoints = __FIXTURE__
-  ? { rpc: `${FIXTURE_URL}/rpc`, relayer: FIXTURE_URL, indexer: FIXTURE_URL }
-  : { rpc: deployment.rpc_url, relayer: __RELAYER_URL__, indexer: __INDEXER_URL__ };
+  ? { rpc: [`${FIXTURE_URL}/rpc`], relayer: FIXTURE_URL, indexer: FIXTURE_URL }
+  : { rpc: deployment.rpc_urls, relayer: __RELAYER_URL__, indexer: __INDEXER_URL__ };
 
+export const rpcHosts: readonly string[] = endpoints.rpc.map((url) => new URL(url).host);
 export const network = { passphrase: deployment.network_passphrase, id: deployment.network_id } as const;
 export const contracts = {
   pool: deployment.pool,

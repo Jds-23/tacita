@@ -24,9 +24,9 @@ const FORMS: Record<Intent["kind"], { readonly label: string; readonly Form: (pr
 };
 const KINDS = Object.keys(FORMS) as Intent["kind"][];
 
-function Balances({ snapshot }: { snapshot: Snapshot }) {
+function Balances({ snapshot, isCurrent }: { snapshot: Snapshot; isCurrent: boolean }) {
   return (
-    <section className="balances" aria-label="Sealed balance">
+    <section className="balances" aria-label="Sealed balance" data-current={isCurrent}>
       {assets.map((asset) => {
         const balance = snapshot.balances.find((entry) => entry.asset === asset.id);
         const pending = BigInt(balance?.pending ?? "0");
@@ -34,6 +34,7 @@ function Balances({ snapshot }: { snapshot: Snapshot }) {
           <div key={asset.id} className="balance">
             <span className="field-label">Sealed {asset.code}</span>
             <strong data-balance={asset.code}>{formatUnits(balance?.available ?? "0", asset, BALANCE_DECIMALS)}</strong>
+            {!isCurrent && <span className="hint">{snapshot.ledger > 0 ? `Not current, from ledger ${snapshot.ledger}` : "Not read from the pool yet"}</span>}
             {pending > 0n && <span className="hint">{formatUnits(pending, asset, BALANCE_DECIMALS)} waiting until ledger {snapshot.reservedUntil}</span>}
           </div>
         );
@@ -57,7 +58,7 @@ function Balances({ snapshot }: { snapshot: Snapshot }) {
   );
 }
 
-export function Desk({ session, snapshot }: { session: Session; snapshot: Snapshot }) {
+export function Desk({ session, snapshot, isCurrent }: { session: Session; snapshot: Snapshot; isCurrent: boolean }) {
   const [draft, setDraft] = useState<Draft>(() => emptyDraft(snapshot.balances.length > 0 ? "swap" : "deposit"));
   const [problem, setProblem] = useState<string>();
   const [reviewed, setReviewed] = useState<Intent>();
@@ -80,7 +81,7 @@ export function Desk({ session, snapshot }: { session: Session; snapshot: Snapsh
   };
   return (
     <>
-      <Balances snapshot={snapshot} />
+      <Balances snapshot={snapshot} isCurrent={isCurrent} />
       <div className="work">
         <section className="sheet" aria-label="New transaction">
           <nav className="tabs" aria-label="Kind of transaction">

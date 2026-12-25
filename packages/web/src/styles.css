@@ -239,6 +239,10 @@ main > *,
   background: var(--muted);
 }
 
+.sync[data-state="reconnecting"]::before {
+  background: #b7791f;
+}
+
 .sync[data-state="failed"] {
   color: var(--danger);
 }
@@ -665,6 +669,10 @@ textarea {
   line-height: 1.15;
   letter-spacing: -0.02em;
   overflow-wrap: anywhere;
+}
+
+.balances[data-current="false"] .balance strong {
+  color: var(--muted);
 }
 
 .own-address {

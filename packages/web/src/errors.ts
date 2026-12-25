@@ -33,6 +33,11 @@ export class Unreachable extends Error {
   }
 }
 
+export const RECONNECTING = "Reconnecting to Stellar";
+export const RECONNECT_MILLISECONDS = 3_000;
+
+export const isOutage = (error: unknown): boolean => error instanceof Unreachable && error.service === "Stellar RPC";
+
 export class Refused extends Error {
   constructor(
     readonly service: ServiceName,

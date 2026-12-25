@@ -1,7 +1,7 @@
 import { eventsFromIndexer } from "./chain/indexer";
-import { eventsFromRpc, latestLedger, pause, poolState } from "./chain/stellar";
-import { Malformed, Refused, Unreachable, messageOf } from "./errors";
-import type { PoolEvent } from "./wasm/client_wasm.js";
+import { ServerFailed, onOneServer, pause } from "./chain/servers";
+import { eventsFromRpc, poolState } from "./chain/stellar";
+import { Malformed, Refused, RECONNECT_MILLISECONDS, Unreachable, isOutage, messageOf } from "./errors";
 import { WalletWorker } from "./wallet/client";
 import type { Snapshot } from "./wallet/protocol";
 
@@ -16,6 +16,7 @@ export type SyncState =
   | { readonly kind: "waiting" }
   | { readonly kind: "working" }
   | { readonly kind: "current"; readonly source: EventSource | undefined }
+  | { readonly kind: "reconnecting" }
   | { readonly kind: "failed"; readonly message: string };
 
 export type State =
@@ -33,6 +34,7 @@ export class Session {
   #worker = new WalletWorker();
   #running: Promise<Snapshot> | undefined;
   #refreshTimer: ReturnType<typeof setInterval> | undefined;
+  #reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   #lastActivity = Date.now();
   #lastSource: EventSource | undefined;
   readonly #listeners = new Set<() => void>();
@@ -67,6 +69,7 @@ export class Session {
 
   lock(): void {
     clearInterval(this.#refreshTimer);
+    clearTimeout(this.#reconnectTimer);
     this.#running = undefined;
     this.#worker.close("The wallet was locked.");
     this.#worker = new WalletWorker();
@@ -113,16 +116,25 @@ export class Session {
   }
 
   async #sync(): Promise<Snapshot> {
-    this.#setSync({ kind: "working" });
+    clearTimeout(this.#reconnectTimer);
+    if (this.#state.phase === "open" && this.#state.sync.kind !== "reconnecting") this.#setSync({ kind: "working" });
     try {
       const snapshot = await this.#download();
       this.adopt(snapshot);
       this.#setSync({ kind: "current", source: this.#lastSource });
       return snapshot;
     } catch (error) {
-      this.#setSync({ kind: "failed", message: messageOf(error) });
+      if (isOutage(error)) this.#reconnect();
+      else this.#setSync({ kind: "failed", message: messageOf(error) });
       throw error;
     }
+  }
+
+  #reconnect(): void {
+    if (this.#state.phase !== "open") return;
+    this.#setSync({ kind: "reconnecting" });
+    clearTimeout(this.#reconnectTimer);
+    this.#reconnectTimer = setTimeout(() => this.#refresh(), RECONNECT_MILLISECONDS);
   }
 
   async #download(): Promise<Snapshot> {
@@ -132,18 +144,21 @@ export class Session {
       if (attempt > 0) await pause(SYNC_PAUSE_MILLISECONDS);
       if (attempt === SYNC_ATTEMPTS / 2) source = "Stellar RPC";
       const known = this.#snapshot();
-      const chain = await poolState();
-      const ledger = Math.max(chain.ledger, known.ledger, await latestLedger());
-      let events: PoolEvent[] = [];
-      if (chain.nextIndex !== known.nextIndex) {
-        try {
-          events = source === "indexer" ? await eventsFromIndexer(known.nextIndex) : await eventsFromRpc(known.ledger);
-        } catch (error) {
-          if (source !== "indexer" || !isIndexerProblem(error)) throw error;
-          source = "Stellar RPC";
-          events = await eventsFromRpc(known.ledger);
+      const { chain, events, distrust } = await onOneServer(async (ask, distrust) => {
+        const chain = await poolState(ask);
+        if (chain.nextIndex < known.nextIndex) throw new ServerFailed("it does not have the newest deposits and spends yet");
+        if (chain.nextIndex === known.nextIndex) return { chain, events: [], distrust };
+        if (source === "indexer") {
+          try {
+            return { chain, events: await eventsFromIndexer(known.nextIndex), distrust };
+          } catch (error) {
+            if (!isIndexerProblem(error)) throw error;
+            source = "Stellar RPC";
+          }
         }
-      }
+        return { chain, events: await eventsFromRpc(ask, known.ledger), distrust };
+      });
+      const ledger = Math.max(chain.ledger, known.ledger);
       const unseen = events.filter((event) => event.first_leaf >= known.nextIndex && event.ledger <= ledger);
       const batch = { events: unseen, next_index: chain.nextIndex, root: chain.root, ledger };
       try {
@@ -152,6 +167,7 @@ export class Session {
         return snapshot;
       } catch (error) {
         failure = error;
+        if (source === "Stellar RPC" || unseen.length === 0) distrust(error);
       }
     }
     throw new Error(`The downloaded history does not match the pool on chain: ${messageOf(failure)}.`);
