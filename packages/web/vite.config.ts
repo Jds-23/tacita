@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { type Plugin, defineConfig } from "vite";
 import deployment from "../../deployments/testnet.json" with { type: "json" };
-import testRun from "../../handoff/testnet-real-results.json" with { type: "json" };
+import testRun from "../../deployments/testnet-results.json" with { type: "json" };
 import { PRODUCT_NAME } from "./src/product.ts";
 
 const TESTNET_PASSPHRASE = "Test SDF Network ; September 2015";
