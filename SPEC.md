@@ -23,7 +23,11 @@ The spike circuit has a different note order and one key. It must be changed to 
 - Digests on the wire are `spec::note::encode_digest` (32 bytes, little-endian u32, canonical only).
 - Addresses in the binding are 56-byte strkey text, G or C only. `network` is the ledger network ID.
 - The two nullifiers of a spend differ from each other and from every stored one. Nullifiers are persistent entries.
-- **A commitment already in the tree is rejected.** Identical notes share one nullifier, so a duplicate would be unspendable. Commitments are persistent entries holding the leaf index.
+- **A deposit or spend output whose commitment is already recorded is rejected.** Identical notes share one nullifier, so only one could be spent. These commitments are persistent entries holding the leaf index.
+- **Swap outputs have no uniqueness entry and no uniqueness check.** Their commitment depends on `got`, which is unknown when the footprint is fixed, so a keyed entry would fail any swap whose price moved. This is safe because the blinding of a swap output is secret and derived from a one-time nullifier: only the owner could create a second note with that opening, and a copied `inner_out` only gives the owner money. Wallets count one note per commitment, never several.
+- No storage key may depend on `got`, the ledger number or another value that can change between simulation and execution. The one exception is the leaf chunk when an insertion crosses a boundary; relayers simulate again and resubmit the same proof.
+- Leaf chunks hold 64 leaves in a fixed 2,048-byte entry; the `leaves` view trims unused space.
+- The relayer authorizes one argument, `keccak256(public_values)`, which covers the call through `binding`. Authorizing the full arguments repeats the proof and exceeds the transaction size limit.
 - Tree: depth 32, empty leaf all zero, append-only. At most one stored root per ledger, last 256 kept.
 - Relayer must authorize. Current ledger must not exceed `expiry_ledger`. Fee must be below withdrawal.
 - Transfers: withdrawal, fee and asset are 0.
