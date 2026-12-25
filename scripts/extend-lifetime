@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+NETWORK=testnet
+SOURCE=pqswap-admin
+DEPLOYMENT=deployments/testnet.json
+LEDGERS=2073600
+
+case "${1:-}" in
+  --print) run() { echo "stellar $*"; } ;;
+  --send) run() { stellar "$@"; } ;;
+  *)
+    echo "usage: scripts/extend-lifetime --print | --send" >&2
+    echo "keeps the pool, verifier and adapter alive for $LEDGERS ledgers, about 120 days. Run it monthly" >&2
+    exit 1
+    ;;
+esac
+
+common=(--ledgers-to-extend "$LEDGERS" --durability persistent --source-account "$SOURCE" --network "$NETWORK")
+for name in pool verifier adapter; do
+  contract=$(jq -er ".$name" "$DEPLOYMENT")
+  code=$(jq -er ".wasm_hashes.$name" "$DEPLOYMENT")
+  run contract extend --id "$contract" "${common[@]}"
+  run contract extend --wasm-hash "$code" "${common[@]}"
+done

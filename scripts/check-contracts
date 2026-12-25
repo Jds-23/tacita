@@ -15,4 +15,5 @@ if cargo run --quiet --release --package contract-check -- refuse-stub "$artifac
   exit 1
 fi
 cargo fmt --all --check
+scripts/extend-lifetime --print
 echo "check-contracts passed"
