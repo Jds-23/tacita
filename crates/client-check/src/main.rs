@@ -1,8 +1,10 @@
+mod command_line;
 mod documents;
 mod envelopes;
 mod payments;
 mod pool;
 mod scenario;
+mod service;
 mod spec_vectors;
 mod standards;
 mod trees;
@@ -10,6 +12,13 @@ mod trees;
 use std::time::Instant;
 
 fn main() {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if let [mode, binary, names @ ..] = arguments.as_slice()
+        && mode == "command-line"
+    {
+        command_line::run(std::path::Path::new(binary), names);
+        return;
+    }
     let directory = std::env::args().nth(1).unwrap_or_else(|| "vectors".to_owned());
     let read = |name: &str| {
         let path = format!("{directory}/{name}");

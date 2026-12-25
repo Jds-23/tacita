@@ -179,9 +179,13 @@ pub fn quote(sold: u64) -> u64 {
 
 impl SimulatedPool {
     pub fn new() -> Self {
+        Self::with_context(context(1))
+    }
+
+    pub fn with_context(context: PoolContext) -> Self {
         let tree = Tree::new();
         Self {
-            context: context(1),
+            context,
             roots: VecDeque::from([(1, tree.root())]),
             tree,
             spent: BTreeSet::new(),
@@ -304,6 +308,21 @@ impl SimulatedPool {
             body: &keccak(&body),
         };
         Ok(keccak(&context.encode()))
+    }
+
+    pub fn accept_proof(&self, call: &SpendCall) -> Result<SpendCall, PoolError> {
+        let spend = call.spend();
+        let mut accepted = call.clone();
+        accepted.spend_mut().proof.0 = Public {
+            root: &decode(&spend.root)?,
+            nullifiers: &[decode(&spend.nullifiers[0])?, decode(&spend.nullifiers[1])?],
+            commitments: &[decode(&spend.commitments[0])?, decode(&spend.commitments[1])?],
+            withdrawal: spend.withdrawal.0,
+            asset: spend.asset,
+            binding: &self.binding(call)?,
+        }
+        .proof();
+        Ok(accepted)
     }
 
     pub fn check(&self, call: &SpendCall) -> Result<[Digest; 2], PoolError> {
