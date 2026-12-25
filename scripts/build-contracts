@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+POOL_INLINE_THRESHOLD=25
+unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_WASM32V1_NONE_RUSTFLAGS
+for package in "$@"; do
+  if [ "$package" = pool ]; then
+    RUSTFLAGS="-C llvm-args=-inline-threshold=$POOL_INLINE_THRESHOLD" \
+      stellar contract build --package pool --profile contract --locked >/dev/null
+  else
+    stellar contract build --package "$package" --profile contract --locked >/dev/null
+  fi
+done

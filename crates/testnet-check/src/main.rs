@@ -37,6 +37,7 @@ const SECOND_SWAP: u64 = 100_000_000;
 const PRICE_MOVE: u64 = 100_000_000;
 const FEE: u64 = 1_000_000;
 const EXPIRY_LEDGERS: u32 = 200;
+const ARTIFACTS: &str = "target/wasm32v1-none/contract";
 const SLIPPAGE_DIVISOR: u64 = 10;
 const FAR_DEADLINE: u64 = 4_000_000_000;
 const EVENT_PAGE: usize = 200;
@@ -57,7 +58,15 @@ struct Exchange {
 }
 
 #[derive(Deserialize)]
+struct WasmHashes {
+    pool: String,
+    verifier: String,
+    adapter: String,
+}
+
+#[derive(Deserialize)]
 struct Deployment {
+    wasm_hashes: WasmHashes,
     network_passphrase: String,
     rpc_url: String,
     pool: String,
@@ -489,12 +498,27 @@ fn order(call: &mut SpendCall) -> Result<&mut api::pool::Order> {
     }
 }
 
+fn require_local_build(hashes: &WasmHashes) -> Result<()> {
+    for (name, expected) in [
+        ("pool", &hashes.pool),
+        ("verifier", &hashes.verifier),
+        ("adapter", &hashes.adapter),
+    ] {
+        let path = format!("{ARTIFACTS}/{name}.wasm");
+        let wasm = std::fs::read(&path).with_context(|| format!("{path}, run scripts/build-contracts first"))?;
+        let hash = api::encoding::encode_hex(&Sha256::digest(&wasm));
+        ensure!(hash == *expected, "the deployed {name} is not the local build");
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let [deployment, output] = arguments.as_slice() else {
         return Err(anyhow!("usage: testnet-check <deployment.json> <results.json>"));
     };
     let deployment: Deployment = serde_json::from_str(&std::fs::read_to_string(deployment)?)?;
+    require_local_build(&deployment.wasm_hashes)?;
     let context = PoolContext {
         network: Sha256::digest(deployment.network_passphrase.as_bytes()).into(),
         pool: StellarAddress::parse_contract(&deployment.pool)?,

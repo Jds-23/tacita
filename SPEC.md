@@ -34,6 +34,7 @@ The spike circuit has a different note order and one key. It must be changed to 
 - Nullifiers are stored before any token or adapter call. Any failure reverts everything.
 - Swap: `sold = withdrawal - fee`; the sold balance falls by exactly `withdrawal` in total; `got`, the measured rise in the bought asset, is at least `minimum_out`, above 0 and below 2^64; the pool completes and inserts `commitment(inner_out, got, asset_out)`.
 - `held[asset]` tracks deposits and limits withdrawals.
+- The pool is built with inline threshold 25, every other contract with 12. `scripts/build-contracts` is the only build path.
 - Admin may list assets and adapters and pause deposits and swaps. Admin may not pause withdrawals or transfers, move funds, or replace the verifier. No upgrade function.
 
 ## Pool interface

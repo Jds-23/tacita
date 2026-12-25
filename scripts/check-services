@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-for package in pool adapter verifier stub-verifier hostile; do
-  stellar contract build --package "$package" --profile contract >/dev/null
-done
+scripts/build-contracts pool adapter verifier stub-verifier hostile
 cargo build --release --jobs 3 --package relayer --package indexer --package cli --package services-check
 dependencies="$(cargo tree --package relayer --package indexer --edges normal)"
 if grep -Eq "(^|[^a-z-])(prover|client-prover|proof-system|stub-verifier) v" <<<"$dependencies"; then

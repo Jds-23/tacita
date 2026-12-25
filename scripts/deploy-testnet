@@ -43,9 +43,7 @@ call() {
   stellar contract invoke --id "$contract" --source-account "$ADMIN" --network "$NETWORK" --send=yes -- "$@"
 }
 
-for package in verifier adapter pool; do
-  stellar contract build --package "$package" --profile contract >/dev/null
-done
+scripts/build-contracts verifier adapter pool
 cargo build --quiet --release --package contract-check
 for artifact in verifier adapter pool; do
   target/release/contract-check refuse-stub "$ARTIFACTS/$artifact.wasm"

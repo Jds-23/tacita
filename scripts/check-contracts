@@ -2,9 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 artifacts=target/wasm32v1-none/contract
-for package in pool adapter stub-verifier hostile; do
-  stellar contract build --package "$package" --profile contract >/dev/null
-done
+scripts/build-contracts pool adapter stub-verifier hostile
 for package in pool adapter verifier; do
   if cargo tree --package "$package" --edges normal,build --target all | grep -Eq "stub-verifier|hostile"; then
     echo "$package depends on a test contract" >&2
