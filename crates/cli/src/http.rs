@@ -47,7 +47,7 @@ impl Http {
             .timeout_global(Some(TIMEOUT))
             .http_status_as_error(false)
             .max_redirects(0)
-            .user_agent("pqswap")
+            .user_agent("tacita")
             .build()
             .into();
         Ok(Self {

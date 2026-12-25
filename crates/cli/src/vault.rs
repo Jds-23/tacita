@@ -13,7 +13,7 @@ use zeroize::Zeroizing;
 use crate::files::{Home, read_secret};
 
 const FILE: &str = "vault.json";
-const FORMAT: &str = "pqswap-vault-v1/argon2id-64MiB-t3-p4/chacha20poly1305";
+const FORMAT: &str = "tacita-vault-v1/argon2id-64MiB-t3-p4/chacha20poly1305";
 const MEMORY_KIB: u32 = 64 * 1024;
 const ITERATIONS: u32 = 3;
 const LANES: u32 = 4;

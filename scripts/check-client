@@ -15,6 +15,6 @@ if [[ "$dependencies" == *client-check* ]]; then
   echo "the release binary depends on the stub prover" >&2
   exit 1
 fi
-node scripts/client-cli.mjs target/release/pqswap deployments/testnet.json
-target/release/client-check command-line target/release/pqswap
+node scripts/client-cli.mjs target/release/tacita deployments/testnet.json
+target/release/client-check command-line target/release/tacita
 cargo fmt --package client-prover --package api --package client --package client-check --package client-wasm --package cli --check

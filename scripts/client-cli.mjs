@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const [binary, deployment] = process.argv.slice(2);
-const root = mkdtempSync(join(tmpdir(), "pqswap-check-"));
+const root = mkdtempSync(join(tmpdir(), "tacita-check-"));
 const PRIVATE_FILE = 0o600;
 const PRIVATE_DIRECTORY = 0o700;
 const OPEN_DIRECTORY = 0o777;

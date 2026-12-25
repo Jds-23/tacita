@@ -32,16 +32,16 @@ use crate::rpc::Receipt;
 use crate::session::{Account, Outcome, Relayer, Route, Session};
 use crate::vault::{Vault, passphrase, random_seed};
 
-const DEFAULT_HOME: &str = ".pqswap";
+const DEFAULT_HOME: &str = ".tacita";
 
 #[derive(Parser)]
 #[command(
-    name = "pqswap",
+    name = "tacita",
     version,
     about = "Post-quantum shielded wallet, unaudited, Stellar testnet only"
 )]
 struct Arguments {
-    #[arg(long, global = true, help = "Wallet directory, ~/.pqswap by default")]
+    #[arg(long, global = true, help = "Wallet directory, ~/.tacita by default")]
     wallet: Option<PathBuf>,
     #[arg(long, global = true, default_value = "deployments/testnet.json")]
     deployment: PathBuf,

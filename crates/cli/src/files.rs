@@ -47,7 +47,7 @@ impl Home {
             .write(true)
             .mode(FILE_MODE)
             .open(directory.join(LOCK_NAME))?;
-        lock.try_lock().context("another pqswap process is using this wallet")?;
+        lock.try_lock().context("another tacita process is using this wallet")?;
         Ok(Self {
             directory: directory.to_owned(),
             _lock: lock,

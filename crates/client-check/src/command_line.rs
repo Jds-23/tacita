@@ -60,7 +60,7 @@ impl Terminal {
                 .expect("pool state is consistent");
         }
         let service = Service::start(pool);
-        let directory = std::env::temp_dir().join(format!("pqswap-{name}-{}", std::process::id()));
+        let directory = std::env::temp_dir().join(format!("tacita-{name}-{}", std::process::id()));
         std::fs::create_dir(&directory).expect("fresh directory");
         std::fs::set_permissions(&directory, Permissions::from_mode(PRIVATE_DIRECTORY)).expect("mode");
         let terminal = Self {
@@ -95,7 +95,7 @@ impl Terminal {
             .arg(self.directory.join("passphrase"))
             .args(arguments)
             .output()
-            .expect("pqswap runs");
+            .expect("tacita runs");
         let text = String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned();
         assert!(!text.contains("panicked"), "{arguments:?}: {text}");
         assert!(!text.contains(ESCAPE), "{arguments:?}: {text:?}");
@@ -375,7 +375,7 @@ fn restored_wallets(terminal: &Terminal) {
     assert_eq!(terminal.service.state().received.len(), 1);
     let lock = File::open(terminal.directory.join("alice/lock")).expect("lock");
     lock.try_lock().expect("free lock");
-    terminal.fails("alice", &send, "another pqswap process");
+    terminal.fails("alice", &send, "another tacita process");
     lock.unlock().expect("unlock");
     let separate = [&send[..], &["--separate"]].concat();
     terminal.passes("alice", &separate, "sent 30 XLM");

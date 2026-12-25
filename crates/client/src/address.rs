@@ -15,7 +15,7 @@ pub const PUBLIC_KEY_BYTES: usize = 1216;
 pub const ADDRESS_BYTES: usize = DIGEST_BYTES + PUBLIC_KEY_BYTES;
 pub const ADDRESS_ID_BYTES: usize = 32;
 
-const DOMAIN: &[u8] = b"pqswap/address/v2";
+const DOMAIN: &[u8] = b"tacita/address/v2";
 const CHECKSUM_BYTES: usize = 8;
 const VERSION: u8 = 2;
 const TAG_START: usize = 1;
