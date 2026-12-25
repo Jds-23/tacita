@@ -10,14 +10,14 @@ horizon=https://horizon-testnet.stellar.org
 start_attempts=180
 funding_attempts=20
 
-export PQSWAP_DEPLOYMENT=deployments/testnet.json
-export PQSWAP_RELAYER_SECRET_FILE="${PQSWAP_RELAYER_SECRET_FILE:-.services/relayer.secret}"
-export PQSWAP_INDEXER_LISTEN="127.0.0.1:$indexer_port"
-export PQSWAP_RELAYER_LISTEN="127.0.0.1:$relayer_port"
-export PQSWAP_FAUCET_LISTEN="127.0.0.1:$faucet_port"
-export WEB_INDEXER_URL="http://$PQSWAP_INDEXER_LISTEN"
-export WEB_RELAYER_URL="http://$PQSWAP_RELAYER_LISTEN"
-export WEB_FAUCET_URL="http://$PQSWAP_FAUCET_LISTEN"
+export TACITA_DEPLOYMENT=deployments/testnet.json
+export TACITA_RELAYER_SECRET_FILE="${TACITA_RELAYER_SECRET_FILE:-.services/relayer.secret}"
+export TACITA_INDEXER_LISTEN="127.0.0.1:$indexer_port"
+export TACITA_RELAYER_LISTEN="127.0.0.1:$relayer_port"
+export TACITA_FAUCET_LISTEN="127.0.0.1:$faucet_port"
+export WEB_INDEXER_URL="http://$TACITA_INDEXER_LISTEN"
+export WEB_RELAYER_URL="http://$TACITA_RELAYER_LISTEN"
+export WEB_FAUCET_URL="http://$TACITA_FAUCET_LISTEN"
 web_url="http://127.0.0.1:$web_port/"
 
 say() { echo "demo: $*"; }
@@ -40,11 +40,11 @@ need lsof "Install it with your package manager"
 if [ ! -d "$(rustc --print sysroot)/lib/rustlib/wasm32-unknown-unknown" ]; then
   fail "the Rust target for the browser is missing. Run: rustup target add wasm32-unknown-unknown"
 fi
-pool="$(jq -er .pool "$PQSWAP_DEPLOYMENT")"
-export PQSWAP_INDEXER_DATABASE="${PQSWAP_INDEXER_DATABASE:-.services/indexer-$pool.sqlite}"
+pool="$(jq -er .pool "$TACITA_DEPLOYMENT")"
+export TACITA_INDEXER_DATABASE="${TACITA_INDEXER_DATABASE:-.services/indexer-$pool.sqlite}"
 stellar_answers() {
   local rpc
-  for rpc in $(jq -er '(.rpc_urls // [.rpc_url])[]' "$PQSWAP_DEPLOYMENT"); do
+  for rpc in $(jq -er '(.rpc_urls // [.rpc_url])[]' "$TACITA_DEPLOYMENT"); do
     curl --silent --fail --max-time 10 --output /dev/null --header 'content-type: application/json' \
       --data '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' "$rpc" && return 0
   done
@@ -68,7 +68,7 @@ faucet_answers() {
 web_answers() {
   local page
   page="$(curl --silent --fail --max-time 5 "$web_url")" || return 1
-  [[ "$page" == *pqswap* && "$page" == *"$WEB_INDEXER_URL"* && "$page" == *"$WEB_RELAYER_URL"* && "$page" == *"$WEB_FAUCET_URL"* ]]
+  [[ "$page" == *Tacita* && "$page" == *"$WEB_INDEXER_URL"* && "$page" == *"$WEB_RELAYER_URL"* && "$page" == *"$WEB_FAUCET_URL"* ]]
 }
 
 reuse_indexer=0
@@ -78,7 +78,7 @@ reuse_web=0
 check_port() {
   local name="$1" port="$2" variable="$3"
   is_taken "$port" || return 0
-  "${name}_answers" || fail "port $port is used by something that is not the pqswap ${name/web/web app} for this pool. Set $variable to a free port."
+  "${name}_answers" || fail "port $port is used by something that is not the Tacita ${name/web/web app} for this pool. Set $variable to a free port."
   say "the ${name/web/web app} already runs on port $port, using it and leaving it alone"
   printf -v "reuse_$name" 1
 }
@@ -104,9 +104,9 @@ if [ "$reuse_web" = 0 ]; then
 fi
 
 if [ "$reuse_relayer" = 0 ]; then
-  address_file="$PQSWAP_RELAYER_SECRET_FILE.address"
-  if [ ! -e "$PQSWAP_RELAYER_SECRET_FILE" ]; then
-    target/release/relayer create-secret "$PQSWAP_RELAYER_SECRET_FILE" >"$address_file"
+  address_file="$TACITA_RELAYER_SECRET_FILE.address"
+  if [ ! -e "$TACITA_RELAYER_SECRET_FILE" ]; then
+    target/release/relayer create-secret "$TACITA_RELAYER_SECRET_FILE" >"$address_file"
     say "created the testnet relayer account $(cat "$address_file")"
   fi
   if [ -e "$address_file" ]; then

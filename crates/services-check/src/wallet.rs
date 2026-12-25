@@ -33,7 +33,7 @@ impl<'a> Person<'a> {
     }
 
     async fn run(&self, arguments: &[&str]) -> String {
-        let output = tokio::process::Command::new(binary("pqswap"))
+        let output = tokio::process::Command::new(binary("tacita"))
             .arg("--deployment")
             .arg(&self.site.deployment)
             .arg("--wallet")

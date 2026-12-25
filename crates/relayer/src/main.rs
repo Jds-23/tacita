@@ -158,21 +158,21 @@ async fn keep_funded(relayer: Arc<Relayer>) {
 }
 
 fn load_account() -> Result<Account, Box<dyn Error>> {
-    if let Ok(text) = std::env::var("PQSWAP_RELAYER_SECRET") {
+    if let Ok(text) = std::env::var("TACITA_RELAYER_SECRET") {
         return Ok(Account::parse(&Zeroizing::new(text))?);
     }
-    let path = PathBuf::from(setting("PQSWAP_RELAYER_SECRET_FILE", DEFAULT_SECRET));
+    let path = PathBuf::from(setting("TACITA_RELAYER_SECRET_FILE", DEFAULT_SECRET));
     Ok(Account::load(&path)?)
 }
 
 async fn run() -> Result<(), Box<dyn Error>> {
     let account = load_account()?;
-    let deployment = Deployment::load(&PathBuf::from(setting("PQSWAP_DEPLOYMENT", DEFAULT_DEPLOYMENT)))?;
-    let policy = Policy::load(&PathBuf::from(setting("PQSWAP_RELAYER_POLICY", DEFAULT_POLICY)))?;
-    let listen: SocketAddr = setting("PQSWAP_RELAYER_LISTEN", DEFAULT_LISTEN).parse()?;
-    let sponsor = PathBuf::from(setting("PQSWAP_RELAYER_SPONSOR_FILE", DEFAULT_SPONSOR));
-    let journal = PathBuf::from(setting("PQSWAP_RELAYER_JOURNAL", DEFAULT_JOURNAL));
-    let replacement = std::env::var("PQSWAP_RPC_URL").ok();
+    let deployment = Deployment::load(&PathBuf::from(setting("TACITA_DEPLOYMENT", DEFAULT_DEPLOYMENT)))?;
+    let policy = Policy::load(&PathBuf::from(setting("TACITA_RELAYER_POLICY", DEFAULT_POLICY)))?;
+    let listen: SocketAddr = setting("TACITA_RELAYER_LISTEN", DEFAULT_LISTEN).parse()?;
+    let sponsor = PathBuf::from(setting("TACITA_RELAYER_SPONSOR_FILE", DEFAULT_SPONSOR));
+    let journal = PathBuf::from(setting("TACITA_RELAYER_JOURNAL", DEFAULT_JOURNAL));
+    let replacement = std::env::var("TACITA_RPC_URL").ok();
     let urls = deployment.rpc_servers(replacement.as_deref());
     let rpc = Rpc::new(SERVICE, &urls, &deployment.network_passphrase)?;
     rpc.pin().await?;

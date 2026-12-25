@@ -87,11 +87,11 @@ fn load_account(path: &Path) -> Result<Account, Box<dyn Error>> {
 }
 
 async fn run() -> Result<(), Box<dyn Error>> {
-    let deployment = Deployment::load(&PathBuf::from(setting("PQSWAP_DEPLOYMENT", DEFAULT_DEPLOYMENT)))?;
-    let policy = Policy::load(&PathBuf::from(setting("PQSWAP_FAUCET_POLICY", DEFAULT_POLICY)))?;
-    let listen: SocketAddr = setting("PQSWAP_FAUCET_LISTEN", DEFAULT_LISTEN).parse()?;
+    let deployment = Deployment::load(&PathBuf::from(setting("TACITA_DEPLOYMENT", DEFAULT_DEPLOYMENT)))?;
+    let policy = Policy::load(&PathBuf::from(setting("TACITA_FAUCET_POLICY", DEFAULT_POLICY)))?;
+    let listen: SocketAddr = setting("TACITA_FAUCET_LISTEN", DEFAULT_LISTEN).parse()?;
     let journal = PathBuf::from(setting(
-        "PQSWAP_FAUCET_JOURNAL",
+        "TACITA_FAUCET_JOURNAL",
         &format!(".services/deposits-{}.sqlite", deployment.pool),
     ));
     let native = deployment
@@ -99,18 +99,18 @@ async fn run() -> Result<(), Box<dyn Error>> {
         .iter()
         .find(|asset| asset.issuer.is_none() && asset.code == NATIVE_CODE && asset.decimals == NATIVE_DECIMALS)
         .ok_or("the deployment does not list XLM")?;
-    let replacement = std::env::var("PQSWAP_RPC_URL").ok();
+    let replacement = std::env::var("TACITA_RPC_URL").ok();
     let urls = deployment.rpc_servers(replacement.as_deref());
     let rpc = Rpc::new(SERVICE, &urls, &deployment.network_passphrase)?;
     rpc.pin().await?;
     let faucet = Arc::new(Faucet {
-        account: load_account(&PathBuf::from(setting("PQSWAP_FAUCET_SECRET_FILE", DEFAULT_SECRET)))?,
+        account: load_account(&PathBuf::from(setting("TACITA_FAUCET_SECRET_FILE", DEFAULT_SECRET)))?,
         network: deployment.network(),
         pool: deployment.pool.parse().map_err(|_| "pool address is invalid")?,
         token: native.contract.parse().map_err(|_| "asset address is invalid")?,
         asset: native.id,
         rpc,
-        friendbot: Friendbot::new(&setting("PQSWAP_FRIENDBOT_URL", DEFAULT_FRIENDBOT))?,
+        friendbot: Friendbot::new(&setting("TACITA_FRIENDBOT_URL", DEFAULT_FRIENDBOT))?,
         journal: Journal::open(&journal)?,
         clients: RateLimit::new(policy.deposits_per_day, DAY),
         policy,

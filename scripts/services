@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export PQSWAP_DEPLOYMENT="${PQSWAP_DEPLOYMENT:-deployments/testnet.json}"
-export PQSWAP_RELAYER_SECRET_FILE="${PQSWAP_RELAYER_SECRET_FILE:-.services/relayer.secret}"
-pool="$(jq -er .pool "$PQSWAP_DEPLOYMENT")"
-export PQSWAP_INDEXER_DATABASE="${PQSWAP_INDEXER_DATABASE:-.services/indexer-$pool.sqlite}"
+export TACITA_DEPLOYMENT="${TACITA_DEPLOYMENT:-deployments/testnet.json}"
+export TACITA_RELAYER_SECRET_FILE="${TACITA_RELAYER_SECRET_FILE:-.services/relayer.secret}"
+pool="$(jq -er .pool "$TACITA_DEPLOYMENT")"
+export TACITA_INDEXER_DATABASE="${TACITA_INDEXER_DATABASE:-.services/indexer-$pool.sqlite}"
 
 mkdir -p .services
 cargo build --release --package relayer --package indexer
-if [ -z "${PQSWAP_RELAYER_SECRET:-}" ] && [ ! -e "$PQSWAP_RELAYER_SECRET_FILE" ]; then
-  address="$(target/release/relayer create-secret "$PQSWAP_RELAYER_SECRET_FILE")"
+if [ -z "${TACITA_RELAYER_SECRET:-}" ] && [ ! -e "$TACITA_RELAYER_SECRET_FILE" ]; then
+  address="$(target/release/relayer create-secret "$TACITA_RELAYER_SECRET_FILE")"
   echo "created relayer account $address"
   echo "fund it, then run this script again:"
   echo "  curl 'https://friendbot.stellar.org/?addr=$address'"

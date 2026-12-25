@@ -56,13 +56,13 @@ impl Setup {
 
     async fn try_start(&self, site: &Site) -> Result<Service, String> {
         let environment = [
-            ("PQSWAP_DEPLOYMENT", site.deployment.display().to_string()),
-            ("PQSWAP_RPC_URL", site.rpc_url()),
-            ("PQSWAP_FRIENDBOT_URL", site.friendbot_url()),
-            ("PQSWAP_FAUCET_LISTEN", "127.0.0.1:0".to_owned()),
-            ("PQSWAP_FAUCET_POLICY", self.policy_file.display().to_string()),
-            ("PQSWAP_FAUCET_SECRET_FILE", self.secret_file.display().to_string()),
-            ("PQSWAP_FAUCET_JOURNAL", self.journal_file.display().to_string()),
+            ("TACITA_DEPLOYMENT", site.deployment.display().to_string()),
+            ("TACITA_RPC_URL", site.rpc_url()),
+            ("TACITA_FRIENDBOT_URL", site.friendbot_url()),
+            ("TACITA_FAUCET_LISTEN", "127.0.0.1:0".to_owned()),
+            ("TACITA_FAUCET_POLICY", self.policy_file.display().to_string()),
+            ("TACITA_FAUCET_SECRET_FILE", self.secret_file.display().to_string()),
+            ("TACITA_FAUCET_JOURNAL", self.journal_file.display().to_string()),
         ];
         Service::try_start(&binary("faucet"), &site.log_path("faucet"), &environment).await
     }

@@ -13,7 +13,7 @@ use zeroize::Zeroizing;
 
 const KEY_BYTES: usize = 32;
 const HINT_BYTES: usize = 4;
-const CHANNEL_LABEL: &[u8] = b"pqswap/relayer/channel/v1";
+const CHANNEL_LABEL: &[u8] = b"tacita/relayer/channel/v1";
 const OWNER_ONLY: u32 = 0o600;
 const OTHERS_MASK: u32 = 0o077;
 
