@@ -12,6 +12,7 @@ const VOID_VALUE = "AAAAAQ==";
 const ZERO_HASH = "0".repeat(64);
 const STEP_LIMIT = 40_000;
 const ROOT_BYTES = 32;
+const FAUCET_OUTAGE = 20_000;
 
 export function stellarServers(deployment, fixture) {
   const origins = deployment.rpc_urls.map((url) => new URL(url).origin);
@@ -189,6 +190,58 @@ async function checkWrongState({ openPage, servers, report }) {
   report("a server with a wrong pool root is left for the next one");
 }
 
+async function checkFaucet({ openPage, servers, setOutage, report }) {
+  const stellar = servers();
+  stellar.setFault(0, down);
+  const page = await openPage(stellar);
+  const inners = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/v1/faucet")) inners.push(request.postDataJSON().inner);
+  });
+  const button = page.getByRole("button", { name: "Get 100 test XLM" });
+  const dialog = page.getByRole("dialog");
+  const received = dialog.getByRole("heading", { name: "Received 100 XLM" });
+  await setOutage("faucet", true);
+  await flows.createWallet(page);
+  await page.getByText("The faucet refused: it is not available right now.").waitFor();
+  await setOutage("faucet", false);
+  await button.waitFor();
+  await flows.useFaucet(page);
+  assert.equal(await flows.balance(page, "XLM"), 100);
+  assert.equal(inners.length, 1);
+  report("the first Stellar server is down: the faucet pays through the second one, and its button comes back by itself");
+
+  await flows.pick(page, "Deposit");
+  await button.waitFor();
+  stellar.setAll(down);
+  await page.locator('.sync[data-state="reconnecting"]').waitFor({ timeout: SETTLE_TIMEOUT });
+  await button.click();
+  await page.getByText("Reconnecting to Stellar. This continues by itself.").waitFor({ timeout: SETTLE_TIMEOUT });
+  assert.equal(inners.length, 1, "the faucet was asked before the pool was read");
+  stellar.setFault(1, undefined);
+  await received.waitFor({ timeout: SETTLE_TIMEOUT });
+  await dialog.getByRole("button", { name: "Done" }).click();
+  assert.equal(await flows.balance(page, "XLM"), 200);
+  assert.equal(inners.length, 2);
+
+  await flows.pick(page, "Deposit");
+  await setOutage("faucetAnswer", true);
+  await button.click();
+  await until("the third faucet request", () => inners.length > 2);
+  stellar.setAll(down);
+  await page.waitForTimeout(FAUCET_OUTAGE);
+  await page.locator('.sync[data-state="reconnecting"]').waitFor({ timeout: SETTLE_TIMEOUT });
+  assert.equal(await dialog.getByRole("alert").count(), 0, "a pending faucet request was given up during the outage");
+  await setOutage("faucetAnswer", false);
+  stellar.setFault(2, undefined);
+  await received.waitFor({ timeout: SETTLE_TIMEOUT });
+  await dialog.getByRole("button", { name: "Done" }).click();
+  assert.equal(await flows.balance(page, "XLM"), 300);
+  assert.equal(new Set(inners).size, 3, "a repeated faucet request used another inner");
+  await page.context().close();
+  report("all Stellar servers down: the faucet button waits, and a pending request is repeated unchanged and paid once");
+}
+
 async function checkEventPages({ openPage, servers, setOutage, report }) {
   const stellar = servers();
   const cursors = new Map();
@@ -225,5 +278,6 @@ export async function checkOutages(context) {
   await checkOutage(context);
   await checkDelivery(context);
   await checkWrongState(context);
+  await checkFaucet(context);
   await checkEventPages(context);
 }

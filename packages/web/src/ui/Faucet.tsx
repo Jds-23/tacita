@@ -3,7 +3,7 @@ import { describe, formatUnits } from "../amount";
 import { type FaucetStatus, fetchFaucet } from "../chain/faucet";
 import { assetById } from "../config";
 import { shorten } from "../disclosure";
-import { Unreachable, messageOf } from "../errors";
+import { RECONNECT_MILLISECONDS, Unreachable, isUnavailable, messageOf } from "../errors";
 import { type Intent, offeredIntent, requestedIntent } from "../operation";
 import type { FaucetRequest } from "../wallet/protocol";
 import { ExplorerLink, Problem } from "./common";
@@ -20,14 +20,22 @@ const problemText = (error: unknown): string => (error instanceof Unreachable ? 
 
 function Offer({ isFirst, onStart }: Omit<FaucetProps, "request">) {
   const [stage, setStage] = useState<Stage>({ kind: "loading" });
-  const load = (): void => {
-    setStage({ kind: "loading" });
+  const ask = (): void => {
     fetchFaucet().then(
       (status) => setStage({ kind: "ready", status }),
       (error: unknown) => setStage({ kind: "failed", error }),
     );
   };
+  const load = (): void => {
+    setStage({ kind: "loading" });
+    ask();
+  };
   useEffect(load, []);
+  useEffect(() => {
+    if (stage.kind !== "failed" || !isUnavailable(stage.error)) return;
+    const timer = setTimeout(ask, RECONNECT_MILLISECONDS);
+    return () => clearTimeout(timer);
+  }, [stage]);
   if (stage.kind === "loading") {
     return (
       <p className="hint" role="status">

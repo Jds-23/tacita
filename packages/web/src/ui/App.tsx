@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { contracts, rpcHosts } from "../config";
+import { contracts, hasFaucet, rpcHosts } from "../config";
 import { RECONNECTING } from "../errors";
 import { PRODUCT_NAME } from "../product";
 import type { Session, State, SyncState } from "../session";
@@ -96,7 +96,7 @@ function Footer() {
       <p>
         <strong>Who sees you connect.</strong> This page reads Stellar through {firstHost}
         {backupHosts.length > 0 && `, or through ${backupHosts.join(" or ")} when it does not answer`}. The server in use sees your IP address, the amounts you ask
-        prices for, the Stellar accounts you deposit from or withdraw to, and your signed deposits. The relayer sees your IP address and the spends you send it.
+        prices for, the Stellar accounts you deposit from or withdraw to, and your signed deposits. The relayer sees your IP address and the spends you send it.{hasFaucet && " The faucet sees your IP address and the one-time code of the note it pays."}
       </p>
       <p>
         <a href={GLOAM_URL} target="_blank" rel="noreferrer noopener">

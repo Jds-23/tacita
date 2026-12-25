@@ -47,6 +47,8 @@ export class Refused extends Error {
   }
 }
 
+export const isUnavailable = (error: unknown): boolean => error instanceof Refused && error.code === "unavailable";
+
 export class Malformed extends Error {
   constructor(readonly service: ServiceName) {
     super(`The ${service} sent an answer this app does not understand.`);

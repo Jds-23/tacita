@@ -5,7 +5,7 @@ import { type QuoteRequest, fetchTerms, isExpiryUsable, submitSpend } from "./ch
 import { type PriceQuote, Delivery, buildDeposit, hasFailed, publicBalance, quoteSwap, swapRoute } from "./chain/stellar";
 import { pause } from "./chain/servers";
 import { assetById } from "./config";
-import { NotLanded, type Refusal, Refused, Unreachable, messageOf } from "./errors";
+import { NotLanded, type Refusal, Refused, Unreachable, isOutage, isUnavailable, messageOf } from "./errors";
 import type { Session } from "./session";
 import type { Terms } from "./wasm/client_wasm.js";
 import type { FaucetRequest, Proved, ProvingStage, PublicEvent, Snapshot, SpendRequest } from "./wallet/protocol";
@@ -17,6 +17,7 @@ const FAUCET_EXPIRY_LEDGERS = 720;
 const ASK_ATTEMPTS = 5;
 const EXPIRED = "The transaction expired before it reached the pool. Nothing was moved.";
 const FAUCET_UNCONFIRMED = "The faucet has not confirmed the deposit. It may still arrive. Trying again asks for the same deposit, which is paid only once.";
+const LOCKED = "The wallet was locked. It keeps watching once you open it again.";
 const BASIS_POINTS = 10_000n;
 
 export type Intent =
@@ -96,10 +97,21 @@ async function planDeposit(session: Session, intent: DepositPlan["intent"]): Pro
   return { kind: "deposit", intent, transaction, networkFee, counter, inner: call.inner, expiryLedger: ledger + DEPOSIT_EXPIRY_LEDGERS };
 }
 
+async function offeredFunds(): Promise<FaucetStatus> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await fetchFaucet();
+    } catch (error) {
+      if (!isUnavailable(error) || attempt === ASK_ATTEMPTS) throw error;
+    }
+    await pause(WATCH_MILLISECONDS);
+  }
+}
+
 async function planFaucet(session: Session): Promise<FaucetPlan> {
   let snapshot = await session.sync();
   if (!snapshot.faucetRequest) {
-    const { account, asset, amount } = await fetchFaucet();
+    const { account, asset, amount } = await offeredFunds();
     snapshot = await session.worker.call("requestFaucet", account, asset, amount, snapshot.ledger + FAUCET_EXPIRY_LEDGERS);
     session.adopt(snapshot);
   }
@@ -175,7 +187,7 @@ async function watch(session: Session, hasLanded: Landed, expiryLedger: number, 
     if (snapshot && snapshot.ledger > expiryLedger) {
       throw new NotLanded(expired);
     }
-    if (session.state().phase !== "open") throw new Error("The wallet was locked. It keeps watching once you open it again.");
+    if (session.state().phase !== "open") throw new Error(LOCKED);
     await onIdle?.();
     await pause(WATCH_MILLISECONDS);
   }
@@ -187,10 +199,11 @@ const FAUCET_REFUSALS: Partial<Record<Refusal, string>> = {
   simulation_failed: "The pool does not accept the faucet's deposit right now. Nothing was paid.",
 };
 
-const mayStillPay = (error: unknown): boolean => error instanceof Unreachable || (error instanceof Refused && error.code === "unavailable");
+const mayStillPay = (error: unknown): boolean => error instanceof Unreachable || isUnavailable(error);
 
-async function askFaucet({ intent, inner }: FaucetPlan): Promise<string | undefined> {
-  for (let attempt = 1; ; attempt += 1) {
+async function askFaucet(session: Session, { intent, inner }: FaucetPlan): Promise<string | undefined> {
+  let attempts = 0;
+  for (let look = 0; look < MAXIMUM_LOOKS; look += 1) {
     try {
       return await requestFunds(intent.asset, inner);
     } catch (error) {
@@ -198,22 +211,26 @@ async function askFaucet({ intent, inner }: FaucetPlan): Promise<string | undefi
       const refusal = error instanceof Refused ? FAUCET_REFUSALS[error.code] : undefined;
       if (refusal) throw new NotLanded(refusal);
       if (!mayStillPay(error)) throw error;
-      if (attempt === ASK_ATTEMPTS) throw new NotLanded(FAUCET_UNCONFIRMED);
     }
+    const isReconnecting = await session.sync().then(() => false, isOutage);
+    if (session.state().phase !== "open") throw new Error(LOCKED);
+    if (!isReconnecting) attempts += 1;
+    if (attempts === ASK_ATTEMPTS) break;
     await pause(WATCH_MILLISECONDS);
   }
+  throw new NotLanded(FAUCET_UNCONFIRMED);
 }
 
 async function runFaucet(session: Session, plan: FaucetPlan, report: Report): Promise<Receipt> {
   report("ask");
-  let hash = await askFaucet(plan);
+  let hash = await askFaucet(session, plan);
   report("confirm");
   const event = await watch(
     session,
     (entry) => entry.operation === "deposit" && entry.inner === plan.inner,
     plan.expiryLedger,
     async () => {
-      if (hash && (await hasFailed(hash))) hash = await askFaucet(plan);
+      if (hash && (await hasFailed(hash))) hash = await askFaucet(session, plan);
     },
     FAUCET_UNCONFIRMED,
   );

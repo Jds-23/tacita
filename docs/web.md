@@ -34,7 +34,7 @@ bun run build
 - **Seed:** encrypted with AES-GCM under a PBKDF2-SHA-256 key (600,000 rounds) in IndexedDB. It is decrypted only in the worker, except when the user creates it or asks to see it.
 - **Submitted is not confirmed.** A spend is confirmed when its nullifiers and commitments appear in pool events that match the root on chain.
 - **A refusal frees nothing.** The relayer may keep the proof, so the notes stay reserved until the expiry ledger. The only retry offered is the same proof.
-- **A faucet request keeps its `inner`.** It is stored encrypted for 720 ledgers, about an hour. After a reload, a lost answer or a refusal the page asks for the same deposit again, so it is paid once.
+- **A faucet request keeps its `inner`.** It is stored encrypted for 720 ledgers, about an hour. After a reload, a lost answer or a refusal the page asks for the same deposit again, so it is paid once. While no Stellar server answers it keeps asking. When the faucet itself is unavailable, its button returns by itself.
 - **Stellar servers:** a server must serve the right network and be at most 6 ledgers behind the others. When it fails, or its pool state does not match the events, the page repeats the whole read on the next one and later returns to the first. While none answers it says "Reconnecting to Stellar", marks the balance as not current and tries again every 3 seconds, without a reload.
 - **A signed deposit is sent unchanged** until one server accepts it. After a lost answer a refusal is not reported as a failure, because the deposit may have landed.
 - **Product name:** `src/product.ts`.
