@@ -5,7 +5,7 @@ import { chromium } from "playwright-core";
 import * as flows from "./flows.mjs";
 
 const ROOT = new URL("../../..", import.meta.url).pathname;
-const SCREENSHOTS = join(ROOT, "target/live-screenshots");
+const SCREENSHOTS = join(ROOT, process.env.WEB_LIVE_SCREENSHOTS ?? "target/live-screenshots");
 const HORIZON = "https://horizon-testnet.stellar.org";
 const VIEWPORT = { width: 1280, height: 1080 };
 const LAND_TIMEOUT = 120_000;
@@ -14,15 +14,9 @@ const LOOKUP_PAUSE = 1_500;
 const SEED_PATTERN = /pqseed1[a-z0-9]+/g;
 const MEMO = "lunch";
 
-const required = (name) => {
-  const value = process.env[name];
-  if (!value) throw new Error(`${name} is not set`);
-  return value;
-};
-
 const url = process.env.WEB_LIVE_URL ?? "http://127.0.0.1:4173/";
-const seed = readFileSync(required("WEB_LIVE_SEED_FILE"), "utf8").trim();
-const payee = required("WEB_LIVE_PAYEE");
+const seedFile = process.env.WEB_LIVE_SEED_FILE;
+const payee = process.env.WEB_LIVE_PAYEE;
 const swapAmount = process.env.WEB_LIVE_SWAP ?? "5";
 const sendAmount = process.env.WEB_LIVE_SEND ?? "2";
 const withdrawAmount = process.env.WEB_LIVE_WITHDRAW ?? "3";
@@ -61,6 +55,8 @@ async function onChain(hash) {
   throw new Error(`${hash} was not found on Horizon and Stellar RPC`);
 }
 
+const receiptHash = async (dialog) => /\/tx\/([0-9a-f]{64})/.exec(await dialog.locator('.review-side a[href*="/tx/"]').getAttribute("href"))[1];
+
 async function spend(page, name, action, outcome) {
   const planned = performance.now();
   const dialog = await flows.review(page);
@@ -77,7 +73,7 @@ async function spend(page, name, action, outcome) {
   const confirmed = seconds(start);
   await capture(page, `${name}-confirmed`);
   const text = await dialog.innerText();
-  const hash = /\/tx\/([0-9a-f]{64})/.exec(await dialog.locator('.review-side a[href*="/tx/"]').getAttribute("href"))[1];
+  const hash = await receiptHash(dialog);
   const proof = /[\d.]+ kB, made here in \d+ ms/.exec(text)[0];
   const record = await onChain(hash);
   console.log(`ok ${name} ${hash}`);
@@ -87,13 +83,40 @@ async function spend(page, name, action, outcome) {
   return start;
 }
 
+async function fundFromFaucet(page) {
+  const button = page.getByRole("button", { name: "Get 100 test XLM" });
+  await button.waitFor();
+  await capture(page, "faucet-empty-wallet");
+  const start = performance.now();
+  await button.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.locator('.steps li[data-state="now"]', { hasText: "Submitted" }).waitFor({ timeout: LAND_TIMEOUT });
+  const submitted = seconds(start);
+  await capture(page, "faucet-submitted");
+  await dialog.getByRole("heading", { name: "Received 100 XLM" }).waitFor({ timeout: LAND_TIMEOUT });
+  const confirmed = seconds(start);
+  await capture(page, "faucet-confirmed");
+  const hash = await receiptHash(dialog);
+  const record = await onChain(hash);
+  console.log(`ok faucet ${hash}`);
+  console.log(`   ledger ${record.ledger}, paid by ${record.source_account}, submitted after ${submitted}, funds confirmed after ${confirmed}`);
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await dialog.waitFor({ state: "detached" });
+  assert.equal(await flows.balance(page, "XLM"), 100);
+}
+
 async function run(browser) {
   const opened = performance.now();
   const alice = await openPage(browser);
-  await flows.restoreWallet(alice, seed);
+  if (seedFile) {
+    await flows.restoreWallet(alice, readFileSync(seedFile, "utf8").trim());
+  } else {
+    await flows.createWallet(alice);
+    await fundFromFaucet(alice);
+  }
   await alice.locator(".balances").waitFor();
   const before = { XLM: await flows.balance(alice, "XLM"), TUSDC: await flows.balance(alice, "TUSDC") };
-  console.log(`ok wallet restored and synced after ${seconds(opened)}: ${before.XLM} XLM, ${before.TUSDC} TUSDC`);
+  console.log(`ok wallet ready after ${seconds(opened)}: ${before.XLM} XLM, ${before.TUSDC} TUSDC`);
   await capture(alice, "wallet");
 
   await flows.quoteSwap(alice, swapAmount);
@@ -119,6 +142,7 @@ async function run(browser) {
   console.log(`ok the second wallet shows ${sendAmount} XLM ${seconds(start)} after the sender clicked`);
   await capture(bob, "transfer-received");
 
+  if (!payee) return console.log("ok no WEB_LIVE_PAYEE, so nothing is withdrawn");
   await flows.pick(alice, "Withdraw");
   await flows.amount(alice, withdrawAmount);
   await alice.getByLabel("To Stellar account").fill(payee);
