@@ -4,15 +4,16 @@ mod view;
 
 use core::any::Any;
 
-use api::encoding::{Amount, Hex32, encode_hex};
+use api::encoding::{Amount, encode_hex};
 use api::pool::SpendCall;
 use client::address::{Address, AddressError};
 use client::context::StellarAddress;
 use client::history::memo_from_text;
 use client::keys::{Keys, SEED_BYTES, Seed, SpendKey, ViewingKey};
+use client::pending::{Intent, MAXIMUM_EXPIRY_LEDGERS, Pending, PendingSpend};
 use client::request::RequestError;
 use client::select::Selection;
-use client::wallet::{Batch, Pending};
+use client::wallet::Batch;
 use client_prover::SpendProver;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -40,6 +41,11 @@ fn code(error: &dyn Any) -> Option<&'static str> {
     }
     match error.downcast_ref::<RequestError>()? {
         RequestError::AnotherPool => Some("wrong_pool"),
+        RequestError::Unresolved { .. } => Some("unresolved"),
+        RequestError::Restored { .. } => Some("restored"),
+        RequestError::UnknownRetry => Some("unknown_retry"),
+        RequestError::ExpiryTooFar => Some("expiry_too_far"),
+        RequestError::NotesReserved => Some("notes_reserved"),
         RequestError::NeedsConsolidation { .. } => Some("needs_consolidation"),
         RequestError::Insufficient { .. } => Some("insufficient"),
         _ => None,
@@ -91,6 +97,11 @@ pub fn address_id(
 ) -> Result<String, Failure> {
     let context = read::<view::PoolConfig>(config)?.context()?;
     Ok(encode_hex(Address::from_text(address, &context)?.id()))
+}
+
+#[wasm_bindgen(js_name = maximumExpiryLedgers)]
+pub fn maximum_expiry_ledgers() -> u32 {
+    MAXIMUM_EXPIRY_LEDGERS
 }
 
 #[wasm_bindgen]
@@ -197,8 +208,14 @@ impl Wallet {
     }
 
     #[wasm_bindgen(unchecked_return_type = "Funding")]
-    pub fn funding(&self, asset: u32, units: &str) -> Result<JsValue, Failure> {
-        write(&match self.inner.select(asset, amount(units)?) {
+    pub fn funding(
+        &self,
+        asset: u32,
+        units: &str,
+        #[wasm_bindgen(unchecked_optional_param_type = "Intent")] intent: JsValue,
+    ) -> Result<JsValue, Failure> {
+        let intent = read::<Option<Intent>>(intent)?.unwrap_or_default();
+        write(&match self.inner.select(asset, amount(units)?, &intent)? {
             Selection::Single(_) | Selection::Pair(_) => view::Funding::Ready,
             Selection::Consolidate { transfers, .. } => view::Funding::Consolidate { transfers },
             Selection::Insufficient { available } => view::Funding::Insufficient {
@@ -229,24 +246,45 @@ impl Wallet {
         Ok(client_prover::verify(self.inner.context(), &read::<SpendCall>(call)?)?)
     }
 
-    #[wasm_bindgen(js_name = reserveNotes)]
-    pub fn reserve_notes(
+    #[wasm_bindgen(js_name = markRestored)]
+    pub fn mark_restored(&mut self) {
+        self.inner.mark_restored();
+    }
+
+    pub fn restart(&mut self) {
+        self.inner = self.inner.restarted();
+    }
+
+    #[wasm_bindgen(js_name = reserveSpend, unchecked_return_type = "PendingSpend")]
+    pub fn reserve_spend(
         &mut self,
-        #[wasm_bindgen(unchecked_param_type = "Hex[]")] nullifiers: JsValue,
-        expiry_ledger: u32,
+        #[wasm_bindgen(unchecked_param_type = "SpendCall")] call: JsValue,
+    ) -> Result<JsValue, Failure> {
+        write(&self.inner.reserve_spend(&read::<SpendCall>(call)?)?)
+    }
+
+    #[wasm_bindgen(js_name = discardUnsent)]
+    pub fn discard_unsent(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "PendingSpend")] spend: JsValue,
     ) -> Result<(), Failure> {
-        self.inner
-            .reserve_notes(&read::<Vec<Hex32>>(nullifiers)?, expiry_ledger);
+        self.inner.discard_unsent(&read::<PendingSpend>(spend)?);
         Ok(())
     }
 
-    #[wasm_bindgen(js_name = releaseNotes)]
-    pub fn release_notes(
-        &mut self,
-        #[wasm_bindgen(unchecked_param_type = "Hex[]")] nullifiers: JsValue,
-    ) -> Result<(), Failure> {
-        self.inner.release_notes(&read::<Vec<Hex32>>(nullifiers)?);
-        Ok(())
+    #[wasm_bindgen(js_name = spendStatus, unchecked_return_type = "SpendStatus")]
+    pub fn spend_status(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "PendingSpend")] spend: JsValue,
+    ) -> Result<JsValue, Failure> {
+        write(&view::SpendStatus::from(
+            self.inner.status(&read::<PendingSpend>(spend)?),
+        ))
+    }
+
+    #[wasm_bindgen(getter, unchecked_return_type = "PendingSpend[]")]
+    pub fn unresolved(&self) -> Result<JsValue, Failure> {
+        write(&self.inner.unresolved().collect::<Vec<_>>())
     }
 
     #[wasm_bindgen(js_name = reserveDeposit)]

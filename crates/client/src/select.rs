@@ -25,11 +25,14 @@ pub fn select(mut candidates: Vec<Candidate>, amount: u64) -> Selection {
     for (count, candidate) in candidates.iter().rev().enumerate() {
         available += u128::from(candidate.value);
         if available >= u128::from(amount) {
-            let largest = candidates.len() - 1;
-            assert!(count >= 2);
             return Selection::Consolidate {
-                merge: vec![candidates[largest].index, candidates[largest - 1].index],
-                transfers: count - 1,
+                merge: candidates
+                    .iter()
+                    .rev()
+                    .take(2)
+                    .map(|candidate| candidate.index)
+                    .collect(),
+                transfers: count.saturating_sub(1),
             };
         }
     }

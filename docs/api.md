@@ -19,7 +19,7 @@ The types are in `crates/api`; `scripts/check-client` parses every example below
 
 Codes: `malformed_request`, `unsupported_asset`, `fee_too_low`, `expired`, `unknown_root`, `nullifier_spent`, `nullifier_pending`, `duplicate_commitment`, `simulation_failed`, `rate_limited`, `out_of_range`, `unavailable`.
 
-`nullifier_pending` means that another call with the same nullifier may still land; wait and sync. `duplicate_commitment` is retryable: the client syncs and builds the call again with another blinding.
+`nullifier_pending` means that another call with the same nullifier may still land; wait and sync, and do not treat the notes as spent or as free. `duplicate_commitment` is retryable: the client syncs and builds the call again with another blinding.
 
 ## Relayer
 
@@ -55,7 +55,7 @@ The relayer address, fee and expiry are bound by the proof, so the client asks f
 }
 ```
 
-`fee` is in units of `asset`. It must be `"0"` for transfers. The client refuses a fee above the user's limit, an expiry that has passed, and one too far ahead.
+`fee` is in units of `asset`. It must be `"0"` for transfers. The client refuses a fee above the user's limit, an expiry that has passed, and one more than 144 ledgers ahead of the ledger it last read. The notes stay reserved until that ledger, so quote as little as is practical.
 
 ### `POST /v1/submit`
 

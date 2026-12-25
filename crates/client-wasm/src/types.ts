@@ -81,18 +81,47 @@ export interface Balance {
   pending: Amount;
 }
 
-export interface Pending {
-  notes: [Hex, number][];
-  deposits: [number, number][];
-  used_first: Hex[];
+export interface PendingSpend {
+  id: Hex;
+  nullifiers: [Hex, Hex];
+  commitments: [Hex, Hex];
+  expiry_ledger: number;
 }
 
-export type FailureCode = "wrong_pool" | "old_address" | "invalid_address" | "needs_consolidation" | "insufficient";
+export type Hold = { kind: "clear" } | { kind: "undated" } | { kind: "until"; ledger: number };
+
+export interface Pending {
+  spends: PendingSpend[];
+  deposits: [number, number][];
+  used_first: Hex[];
+  hold: Hold;
+}
+
+export type Intent = { kind: "new" } | { kind: "separate" } | { kind: "retry"; id: Hex };
+
+export type SpendStatus =
+  | { kind: "confirmed" | "contradicted"; ledger: number; transaction: Hex; first_leaf: number }
+  | { kind: "unresolved"; expiry_ledger: number }
+  | { kind: "expired" }
+  | { kind: "replaced" };
+
+export type FailureCode =
+  | "wrong_pool"
+  | "old_address"
+  | "invalid_address"
+  | "unresolved"
+  | "restored"
+  | "unknown_retry"
+  | "expiry_too_far"
+  | "notes_reserved"
+  | "needs_consolidation"
+  | "insufficient";
 
 export interface Terms {
   relayer: string;
   fee: Amount;
   expiry_ledger: number;
+  intent?: Intent;
 }
 
 export interface SwapOrder {

@@ -6,7 +6,7 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use client::keys::{SEED_BYTES, Seed};
-use client::wallet::Pending;
+use client::pending::{Hold, Pending};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -31,11 +31,20 @@ struct Sealed {
     ciphertext: String,
 }
 
+#[derive(Serialize, Deserialize)]
+struct Record {
+    #[serde(default)]
+    file: String,
+    #[serde(flatten)]
+    pending: Pending,
+}
+
 pub struct Vault {
     key: Zeroizing<[u8; KEY_BYTES]>,
     salt: [u8; SALT_BYTES],
     pub seed: Seed,
     pub pending: Pending,
+    pub is_restored: bool,
 }
 
 fn random<const LENGTH: usize>() -> Result<Zeroizing<[u8; LENGTH]>> {
@@ -85,22 +94,33 @@ impl Vault {
         Ok(home.read(FILE)?.is_some())
     }
 
-    pub fn create(home: &Home, seed: Seed, passphrase: &str) -> Result<Self> {
+    pub fn create(home: &Home, seed: Seed, passphrase: &str, is_restored: bool) -> Result<Self> {
         ensure!(!Self::exists(home)?, "this directory already holds a wallet");
         let salt = *random()?;
         let vault = Self {
             key: stretch(passphrase, &salt)?,
             salt,
             seed,
-            pending: Pending::default(),
+            pending: Pending {
+                hold: if is_restored { Hold::Undated } else { Hold::Clear },
+                ..Pending::default()
+            },
+            is_restored,
         };
         vault.save(home)?;
         Ok(vault)
     }
 
     pub fn save(&self, home: &Home) -> Result<()> {
+        home.write_identified(FILE, |file| self.seal(file))
+    }
+
+    fn seal(&self, file: &str) -> Result<Vec<u8>> {
         let nonce: [u8; NONCE_BYTES] = *random()?;
-        let pending = serde_json::to_vec(&self.pending)?;
+        let pending = serde_json::to_vec(&Record {
+            file: file.to_owned(),
+            pending: self.pending.clone(),
+        })?;
         let mut plaintext = Zeroizing::new(Vec::with_capacity(SEED_BYTES + pending.len()));
         plaintext.extend_from_slice(self.seed.expose());
         plaintext.extend_from_slice(&pending);
@@ -118,7 +138,7 @@ impl Vault {
             nonce: encode_hex(&nonce),
             ciphertext: encode_hex(&ciphertext),
         };
-        home.write(FILE, &serde_json::to_vec_pretty(&sealed)?)
+        Ok(serde_json::to_vec_pretty(&sealed)?)
     }
 
     pub fn open(home: &Home, passphrase: &str) -> Result<Self> {
@@ -143,11 +163,13 @@ impl Vault {
         let (seed, pending) = plaintext
             .split_first_chunk::<SEED_BYTES>()
             .context("wallet file is damaged")?;
+        let record: Record = serde_json::from_slice(pending).context("wallet file is damaged")?;
         Ok(Self {
             key,
             salt,
             seed: Seed::new(*seed),
-            pending: serde_json::from_slice(pending).context("wallet file is damaged")?,
+            is_restored: record.pending.hold == Hold::Undated || record.file != home.identity(FILE)?,
+            pending: record.pending,
         })
     }
 }

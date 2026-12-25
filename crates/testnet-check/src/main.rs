@@ -10,6 +10,7 @@ use client::address::Address;
 use client::context::{PoolContext, StellarAddress};
 use client::history::memo_from_text;
 use client::keys::{Keys, Seed, SpendKey};
+use client::pending::Intent;
 use client::request::{SwapOrder, Terms};
 use client::wallet::{Batch, Wallet};
 use client_prover::SpendProver;
@@ -36,7 +37,7 @@ const SWAPPED: u64 = 150_000_000;
 const SECOND_SWAP: u64 = 100_000_000;
 const PRICE_MOVE: u64 = 100_000_000;
 const FEE: u64 = 1_000_000;
-const EXPIRY_LEDGERS: u32 = 200;
+const EXPIRY_LEDGERS: u32 = 120;
 const ARTIFACTS: &str = "target/wasm32v1-none/contract";
 const SLIPPAGE_DIVISOR: u64 = 10;
 const FAR_DEADLINE: u64 = 4_000_000_000;
@@ -218,6 +219,7 @@ impl Session {
             relayer: StellarAddress::parse(&relayer.address)?,
             fee,
             expiry_ledger: self.chain.ledger()? + EXPIRY_LEDGERS,
+            intent: Intent::New,
         })
     }
 

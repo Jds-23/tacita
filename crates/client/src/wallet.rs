@@ -2,7 +2,7 @@ use core::fmt;
 use std::collections::BTreeMap;
 
 use api::encoding::Hex32;
-use api::pool::{EventBody, PoolEvent};
+use api::pool::{EventBody, PoolEvent, SpendCall};
 use serde::{Deserialize, Serialize};
 use spec::hash::Digest;
 use spec::note::{self, decode_digest, encode_digest};
@@ -13,6 +13,8 @@ use crate::envelope::{MEMO_BYTES, NotePlaintext, Opener};
 use crate::history::{HistoryEntry, HistoryKind, decode_change_memo, recipient_prefix};
 use crate::keys::{DEPOSIT_GAP_LIMIT, OutputLabel, ViewingKey};
 use crate::note::{Encoded, NoteSource, Opening, OwnedNote, commit, nullify};
+use crate::pending::{Hold, Landing, MAXIMUM_EXPIRY_LEDGERS, Pending, PendingSpend, SpendStatus};
+use crate::request::RequestError;
 use crate::secret::SecretDigest;
 use crate::tree::Tree;
 
@@ -64,14 +66,6 @@ pub struct Balance {
     pub pending: u128,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Pending {
-    pub notes: Vec<(Hex32, u32)>,
-    pub deposits: Vec<(u32, u32)>,
-    #[serde(default)]
-    pub used_first: Vec<Hex32>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct WatchedInner {
     origin: InnerOrigin,
@@ -97,6 +91,7 @@ pub struct Wallet {
     public_notes: BTreeMap<u32, u64>,
     next_deposit: u32,
     history: Vec<HistoryEntry>,
+    landings: BTreeMap<Encoded, Landing>,
     pending: Pending,
 }
 
@@ -156,6 +151,7 @@ impl Wallet {
             public_notes: BTreeMap::new(),
             next_deposit: 0,
             history: Vec::new(),
+            landings: BTreeMap::new(),
             pending: Pending::default(),
         };
         wallet.watch_deposits(0);
@@ -219,28 +215,102 @@ impl Wallet {
         wallet
     }
 
-    pub fn reserve_notes(&mut self, nullifiers: &[Hex32], expiry_ledger: u32) {
-        for nullifier in nullifiers {
-            if self.by_nullifier.contains_key(&nullifier.0) && !self.is_pending(&nullifier.0) {
-                self.pending.notes.push((*nullifier, expiry_ledger));
+    pub fn mark_restored(&mut self) {
+        self.pending.hold = Hold::Undated;
+    }
+
+    fn is_unspent(&self, nullifier: &Encoded) -> bool {
+        self.by_nullifier
+            .get(nullifier)
+            .is_some_and(|index| self.notes[*index].spent_ledger.is_none())
+    }
+
+    pub fn reserve_spend(&mut self, call: &SpendCall) -> Result<PendingSpend, RequestError> {
+        let spend = call.spend();
+        if spend.expiry_ledger < self.ledger {
+            return Err(RequestError::Expired);
+        }
+        let mut conflicts = self
+            .pending
+            .spends
+            .iter()
+            .filter(|pending| spend.nullifiers.iter().any(|nullifier| pending.spends(nullifier)))
+            .map(|pending| pending.id);
+        let id = match conflicts.next() {
+            Some(id) if spend.nullifiers.contains(&id) && conflicts.all(|other| other == id) => id,
+            Some(_) => return Err(RequestError::NotesReserved),
+            None => *spend
+                .nullifiers
+                .iter()
+                .find(|nullifier| self.is_unspent(&nullifier.0))
+                .ok_or(RequestError::UnknownNotes)?,
+        };
+        let reserved = PendingSpend {
+            id,
+            nullifiers: spend.nullifiers,
+            commitments: spend.commitments,
+            expiry_ledger: spend.expiry_ledger,
+        };
+        if !self.pending.spends.contains(&reserved) {
+            self.pending.spends.push(reserved);
+        }
+        let first = spend.nullifiers[0];
+        if self.by_nullifier.contains_key(&first.0) && !self.was_first(&first.0) {
+            self.pending.used_first.push(first);
+        }
+        Ok(reserved)
+    }
+
+    pub fn discard_unsent(&mut self, spend: &PendingSpend) {
+        self.pending.spends.retain(|pending| pending != spend);
+    }
+
+    fn landing(&self, spend: &PendingSpend) -> Option<&Landing> {
+        self.landings
+            .get(&spend.commitments[0].0)
+            .filter(|landing| landing.commitments == spend.commitments)
+    }
+
+    pub fn unresolved(&self) -> impl Iterator<Item = &PendingSpend> {
+        self.pending.spends.iter().filter(|spend| self.landing(spend).is_none())
+    }
+
+    pub fn status(&self, spend: &PendingSpend) -> SpendStatus {
+        if let Some(landing) = self.landing(spend) {
+            return if landing.nullifiers == spend.nullifiers {
+                SpendStatus::Confirmed(*landing)
+            } else {
+                SpendStatus::Contradicted(*landing)
+            };
+        }
+        let latest_open = self
+            .unresolved()
+            .filter(|open| open.id == spend.id)
+            .map(|open| open.expiry_ledger)
+            .max();
+        if let Some(expiry_ledger) = latest_open {
+            SpendStatus::Unresolved { expiry_ledger }
+        } else if !self.is_unspent(&spend.id.0) {
+            SpendStatus::Replaced
+        } else if spend.expiry_ledger < self.ledger {
+            SpendStatus::Expired
+        } else {
+            SpendStatus::Unresolved {
+                expiry_ledger: spend.expiry_ledger,
             }
         }
-        if let Some(first) = nullifiers.first()
-            && self.by_nullifier.contains_key(&first.0)
-            && !self.was_first(&first.0)
-        {
-            self.pending.used_first.push(*first);
-        }
+    }
+
+    pub fn settlement(&self, attempts: &[PendingSpend]) -> Option<SpendStatus> {
+        let statuses = || attempts.iter().map(|attempt| self.status(attempt));
+        statuses()
+            .find(|status| matches!(status, SpendStatus::Confirmed(_)))
+            .or_else(|| statuses().find(|status| matches!(status, SpendStatus::Contradicted(_))))
+            .or_else(|| statuses().last())
     }
 
     pub(crate) fn was_first(&self, nullifier: &Encoded) -> bool {
         self.pending.used_first.iter().any(|used| used.0 == *nullifier)
-    }
-
-    pub fn release_notes(&mut self, nullifiers: &[Hex32]) {
-        self.pending
-            .notes
-            .retain(|(nullifier, _)| !nullifiers.contains(nullifier));
     }
 
     pub fn reserve_deposit(&mut self, counter: u32, expiry_ledger: u32) {
@@ -252,7 +322,10 @@ impl Wallet {
     }
 
     pub fn is_pending(&self, nullifier: &Encoded) -> bool {
-        self.pending.notes.iter().any(|(pending, _)| pending.0 == *nullifier)
+        self.pending
+            .spends
+            .iter()
+            .any(|pending| pending.spends(&Hex32(*nullifier)))
     }
 
     pub fn balances(&self) -> Vec<Balance> {
@@ -309,14 +382,52 @@ impl Wallet {
             return Err(SyncError::Root);
         }
         for event in &batch.events {
+            self.record_landing(event);
             self.observe(event);
         }
         self.ledger = batch.ledger;
+        self.date_hold();
         self.prune_pending();
         Ok(())
     }
 
+    fn record_landing(&mut self, event: &PoolEvent) {
+        if let Some((nullifiers, commitments)) = event.body.spend() {
+            let landing = Landing {
+                nullifiers: *nullifiers,
+                commitments,
+                ledger: event.ledger,
+                transaction: event.transaction,
+                first_leaf: event.first_leaf,
+            };
+            self.landings.insert(commitments[0].0, landing);
+        }
+    }
+
+    fn date_hold(&mut self) {
+        self.pending.hold = match self.pending.hold {
+            Hold::Undated => Hold::Until {
+                ledger: self.ledger.saturating_add(MAXIMUM_EXPIRY_LEDGERS),
+            },
+            Hold::Until { ledger } if ledger < self.ledger => Hold::Clear,
+            hold => hold,
+        };
+    }
+
     fn prune_pending(&mut self) {
+        let landed: Vec<(PendingSpend, Landing)> = self
+            .pending
+            .spends
+            .iter()
+            .filter_map(|spend| Some((*spend, *self.landing(spend)?)))
+            .collect();
+        for (spend, landing) in &landed {
+            for nullifier in &spend.nullifiers {
+                if let Some(index) = self.by_nullifier.get(&nullifier.0) {
+                    self.notes[*index].spent_ledger.get_or_insert(landing.ledger);
+                }
+            }
+        }
         let Self {
             pending,
             notes,
@@ -325,12 +436,12 @@ impl Wallet {
             next_deposit,
             ..
         } = self;
-        pending.notes.retain(|(nullifier, expiry)| {
-            *expiry >= *ledger
-                && by_nullifier
-                    .get(&nullifier.0)
-                    .is_none_or(|index| notes[*index].spent_ledger.is_none())
-        });
+        pending.spends.retain(
+            |spend| match landed.iter().find(|(settled, _)| settled.id == spend.id) {
+                Some((settled, landing)) => settled == spend && landing.nullifiers != spend.nullifiers,
+                None => spend.expiry_ledger >= *ledger,
+            },
+        );
         pending.used_first.retain(|nullifier| {
             by_nullifier
                 .get(&nullifier.0)

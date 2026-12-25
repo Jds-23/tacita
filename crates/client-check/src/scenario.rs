@@ -7,6 +7,7 @@ use client::context::StellarAddress;
 use client::history::{HistoryKind, memo_from_text, memo_to_text, recipient_prefix};
 use client::keys::{DEPOSIT_GAP_LIMIT, Keys, Seed, SpendKey, ViewingKey};
 use client::note::OwnedNote;
+use client::pending::{Intent, MAXIMUM_EXPIRY_LEDGERS};
 use client::request::Prover;
 use client::request::{RequestError, SwapOrder, Terms, UnprovenSpend};
 use client::select::Selection;
@@ -20,18 +21,18 @@ use crate::pool::{
     context, quote,
 };
 
-const EXPIRY: u32 = 20;
+pub const EXPIRY: u32 = 20;
 const RANDOM_OPERATIONS: usize = 400;
 const PEOPLE: usize = 3;
 
-struct Person {
-    seed: Seed,
-    spend: SpendKey,
-    wallet: Wallet,
+pub struct Person {
+    pub seed: Seed,
+    pub spend: SpendKey,
+    pub wallet: Wallet,
 }
 
 impl Person {
-    fn new(seed: u8) -> Self {
+    pub fn new(seed: u8) -> Self {
         let seed = Seed::new([seed; 32]);
         let context = context(1);
         let keys = Keys::derive(&seed, &context);
@@ -42,12 +43,12 @@ impl Person {
         }
     }
 
-    fn sync(&mut self, pool: &SimulatedPool) {
+    pub fn sync(&mut self, pool: &SimulatedPool) {
         let batch = pool.batch(self.wallet.next_index());
         self.wallet.apply(&batch).expect("pool state is consistent");
     }
 
-    fn balance(&self, asset: u32) -> u128 {
+    pub fn balance(&self, asset: u32) -> u128 {
         let balances = self.wallet.balances();
         balances
             .iter()
@@ -55,20 +56,21 @@ impl Person {
             .map_or(0, |balance| balance.available + balance.pending)
     }
 
-    fn kinds(&self) -> Vec<HistoryKind> {
+    pub fn kinds(&self) -> Vec<HistoryKind> {
         self.wallet.history().iter().map(|entry| entry.kind.clone()).collect()
     }
 }
 
-fn terms(pool: &SimulatedPool, fee: u64) -> Terms {
+pub fn terms(pool: &SimulatedPool, fee: u64) -> Terms {
     Terms {
         relayer: StellarAddress::parse(RELAYER).expect("relayer"),
         fee,
         expiry_ledger: pool.ledger + EXPIRY,
+        intent: Intent::New,
     }
 }
 
-fn order(asset_out: u32, minimum_out: u64) -> SwapOrder {
+pub fn order(asset_out: u32, minimum_out: u64) -> SwapOrder {
     SwapOrder {
         adapter: StellarAddress::parse_contract(ADAPTER).expect("adapter"),
         asset_out,
@@ -77,21 +79,21 @@ fn order(asset_out: u32, minimum_out: u64) -> SwapOrder {
     }
 }
 
-fn recipient() -> StellarAddress {
+pub fn recipient() -> StellarAddress {
     StellarAddress::parse(RECIPIENT).expect("recipient")
 }
 
-fn prove(unproven: UnprovenSpend) -> SpendCall {
+pub fn prove(unproven: UnprovenSpend) -> SpendCall {
     unproven.prove(&StubProver).expect("witness satisfies the relation")
 }
 
-fn deposit(person: &Person, pool: &mut SimulatedPool, asset: u32, amount: u64) {
+pub fn deposit(person: &Person, pool: &mut SimulatedPool, asset: u32, amount: u64) {
     let prepared = person.wallet.prepare_deposit(asset, amount).expect("deposit is valid");
     pool.deposit(&prepared.call).expect("deposit is accepted");
     pool.ledger += 1;
 }
 
-fn spend(pool: &mut SimulatedPool, unproven: UnprovenSpend) {
+pub fn spend(pool: &mut SimulatedPool, unproven: UnprovenSpend) {
     let call = prove(unproven);
     let text = serde_json::to_string(&call).expect("call serializes");
     let decoded: SpendCall = serde_json::from_str(&text).expect("call deserializes");
@@ -125,7 +127,7 @@ fn snapshot(wallet: &Wallet) -> Snapshot {
     )
 }
 
-fn assert_recovers(person: &Person, pool: &SimulatedPool) {
+pub fn assert_recovers(person: &Person, pool: &SimulatedPool) {
     let keys = Keys::derive(
         &Seed::from_text(&person.seed.to_text()).expect("seed text"),
         &context(1),
@@ -190,7 +192,10 @@ pub fn sequence() -> String {
         .expect("needs a merge");
     spend(&mut pool, merge);
     alice.sync(&pool);
-    assert!(matches!(alice.wallet.select(1, 335), Selection::Pair(_)));
+    assert!(matches!(
+        alice.wallet.select(1, 335, &Intent::New),
+        Ok(Selection::Pair(_))
+    ));
     let all = alice
         .wallet
         .prepare_withdraw(&alice.spend, (1, 335), &recipient(), &terms(&pool, 1))
@@ -348,10 +353,16 @@ fn blindings_are_fresh() {
     for (sold, expected) in [(120, 2), (50, 6)] {
         let mut firsts = BTreeSet::new();
         let mut inners = BTreeSet::new();
+        let mut reserved = Vec::new();
+        let mut intent = Intent::New;
         for attempt in 0..expected {
+            let terms = Terms {
+                intent,
+                ..terms(&pool, 0)
+            };
             let swap = person
                 .wallet
-                .prepare_swap(&person.spend, (1, sold - attempt), &order(2, 1), &terms(&pool, 0))
+                .prepare_swap(&person.spend, (1, sold - attempt), &order(2, 1), &terms)
                 .expect("funded");
             let call = prove(swap);
             assert!(pool.check(&call).is_ok());
@@ -360,8 +371,13 @@ fn blindings_are_fresh() {
             };
             assert!(firsts.insert(spend.nullifiers[0]));
             assert!(inners.insert(order.inner_out));
-            person.wallet.reserve_notes(&spend.nullifiers, spend.expiry_ledger);
-            person.wallet.release_notes(&spend.nullifiers);
+            let kept = person.wallet.reserve_spend(&call).expect("notes are free");
+            intent = Intent::Retry { id: kept.id };
+            reserved.push(kept);
+        }
+        assert!(reserved.iter().all(|attempt| attempt.id == reserved[0].id));
+        for attempt in &reserved {
+            person.wallet.discard_unsent(attempt);
         }
     }
     let funds = (1, 120);
@@ -431,17 +447,29 @@ fn reservations() {
         .wallet
         .prepare_withdraw(&person.spend, (1, 20), &recipient(), &terms(&pool, 1))
         .expect("funded");
-    let spend_terms = attempt.call_without_proof().spend().clone();
-    person
+    let reserved = person
         .wallet
-        .reserve_notes(&spend_terms.nullifiers, spend_terms.expiry_ledger);
-    assert_eq!(person.wallet.pending().notes.len(), 1);
+        .reserve_spend(attempt.call_without_proof())
+        .expect("notes are free");
+    assert_eq!(person.wallet.pending().spends, [reserved]);
     assert_eq!(person.wallet.balances()[0].available, 0);
     assert_eq!(person.wallet.balances()[0].pending, 50);
-    let blocked = person
-        .wallet
-        .prepare_withdraw(&person.spend, (1, 20), &recipient(), &terms(&pool, 1));
-    assert_eq!(blocked.err(), Some(RequestError::Insufficient { available: 0 }));
+    let blocked = |intent: Intent| {
+        let terms = Terms {
+            intent,
+            ..terms(&pool, 1)
+        };
+        let request = person
+            .wallet
+            .prepare_withdraw(&person.spend, (1, 20), &recipient(), &terms);
+        request.err()
+    };
+    assert!(matches!(blocked(Intent::New), Some(RequestError::Unresolved { id, .. }) if id == reserved.id));
+    assert_eq!(
+        blocked(Intent::Separate),
+        Some(RequestError::Insufficient { available: 0 })
+    );
+    assert_eq!(blocked(Intent::Retry { id: reserved.id }), None);
     let saved = serde_json::to_string(person.wallet.pending()).expect("pending serializes");
     let mut reopened = Person::new(5);
     reopened.sync(&pool);
@@ -488,6 +516,15 @@ fn requests() {
         ..good
     };
     assert_eq!(withdraw(key, (1, 5), RECIPIENT, &expired), Some(RequestError::Expired));
+    let distant = |ledgers: u32| Terms {
+        expiry_ledger: wallet.ledger() + ledgers,
+        ..good
+    };
+    assert_eq!(withdraw(key, (1, 5), RECIPIENT, &distant(MAXIMUM_EXPIRY_LEDGERS)), None);
+    assert_eq!(
+        withdraw(key, (1, 5), RECIPIENT, &distant(MAXIMUM_EXPIRY_LEDGERS + 1)),
+        Some(RequestError::ExpiryTooFar)
+    );
     let swap = |order: &SwapOrder| wallet.prepare_swap(key, (1, 5), order, &good).err();
     assert_eq!(swap(&order(1, 1)), Some(RequestError::SameAsset));
     assert_eq!(swap(&order(2, 0)), Some(RequestError::ZeroMinimum));
@@ -586,7 +623,7 @@ const SWAP_EDITS: [CallEdit; 6] = [
 
 type BatchEdit = fn(&mut Batch);
 
-fn body(batch: &mut Batch, index: usize) -> &mut EventBody {
+pub fn body(batch: &mut Batch, index: usize) -> &mut EventBody {
     &mut batch.events[index].body
 }
 

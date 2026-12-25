@@ -1,7 +1,8 @@
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
 use std::io::{ErrorKind, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use anyhow::{Context, Result, bail, ensure};
 use zeroize::Zeroizing;
@@ -15,6 +16,16 @@ const SECRET_LIMIT: u64 = 4096;
 pub struct Home {
     directory: PathBuf,
     _lock: File,
+}
+
+fn identity(file: &File) -> Result<String> {
+    let metadata = file.metadata()?;
+    let created = metadata
+        .created()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |time| time.as_nanos());
+    Ok(format!("{}-{}-{created}", metadata.dev(), metadata.ino()))
 }
 
 impl Home {
@@ -51,7 +62,15 @@ impl Home {
         }
     }
 
+    pub fn identity(&self, name: &str) -> Result<String> {
+        identity(&File::open(self.directory.join(name))?)
+    }
+
     pub fn write(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        self.write_identified(name, |_| Ok(bytes.to_vec()))
+    }
+
+    pub fn write_identified(&self, name: &str, content: impl FnOnce(&str) -> Result<Vec<u8>>) -> Result<()> {
         let temporary = self.directory.join(format!("{name}.new"));
         match fs::remove_file(&temporary) {
             Err(error) if error.kind() != ErrorKind::NotFound => {
@@ -65,7 +84,8 @@ impl Home {
             .mode(FILE_MODE)
             .open(&temporary)?;
         file.set_permissions(Permissions::from_mode(FILE_MODE))?;
-        file.write_all(bytes)?;
+        let bytes = content(&identity(&file)?)?;
+        file.write_all(&bytes)?;
         file.sync_all()?;
         fs::rename(&temporary, self.directory.join(name))?;
         File::open(&self.directory)?.sync_all()?;

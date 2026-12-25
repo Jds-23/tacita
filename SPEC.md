@@ -24,7 +24,7 @@ The spike circuit has a different note order and one key. It must be changed to 
 - Addresses in the binding are 56-byte strkey text, G or C only. `network` is the ledger network ID.
 - The two nullifiers of a spend differ from each other and from every stored one. Nullifiers are persistent entries.
 - **A deposit or spend output whose commitment is already recorded is rejected.** Identical notes share one nullifier, so only one could be spent. These commitments are persistent entries holding the leaf index.
-- **Swap outputs have no uniqueness entry and no uniqueness check.** Their commitment depends on `got`, which is unknown when the footprint is fixed, so a keyed entry would fail any swap whose price moved. This is safe because the blinding of a swap output is secret and derived from a one-time nullifier: only the owner could create a second note with that opening, and a copied `inner_out` only gives the owner money. Wallets count one note per commitment, never several.
+- **Swap outputs have no uniqueness entry and no uniqueness check.** Their commitment depends on `got`, which is unknown when the footprint is fixed, so a keyed entry would fail any swap whose price moved. Anyone can create an identical leaf, because `inner_out` is public once the swap is submitted. This is safe because every leaf is backed by tokens measured when it is inserted, and identical leaves share one nullifier, so only the owner can spend them, and only once. A copy can only give the owner money; its tokens stay in the pool. Wallets count one note per commitment, never several.
 - No storage key may depend on `got`, the ledger number or another value that can change between simulation and execution. The one exception is the leaf chunk when an insertion crosses a boundary; relayers simulate again and resubmit the same proof.
 - Leaf chunks hold 64 leaves in a fixed 2,048-byte entry; the `leaves` view trims unused space.
 - The relayer authorizes one argument, `keccak256(public_values)`, which covers the call through `binding`. Authorizing the full arguments repeats the proof and exceeds the transaction size limit.
@@ -74,6 +74,15 @@ Every proof derives its salt and mask seeds inside the prover, with HKDF-SHA256 
 - A deposit counter is picked at random among the 256 after the last one seen, and recovery scans the same window. Two devices with one seed rarely pick the same counter, but they cannot see each other's reservations, so use one device per seed.
 - Holding `authority`, `nullifier_key`, the blinding key and the decryption key views everything and cannot spend.
 - Output order in transfers is random.
+
+## Payments and what a wallet trusts
+
+- The notes of a call stay reserved from before it is sent until the pool's events show it or its `expiry_ledger` has passed. No answer from a relayer releases them. `expiry_ledger` is at most 144 ledgers, about 12 minutes, ahead.
+- While a call is open, another attempt at the same payment must spend the first real note of the first attempt, so at most one of them can land. A wallet makes another attempt by itself only in that way, or after every attempt has expired; once one attempt has landed or its note was spent elsewhere, it stops. A separate payment uses only unreserved notes and must be asked for.
+- A wallet restored from a seed or from a copied file does not know its open calls. It waits 144 ledgers before it spends, unless the user asks for a separate payment.
+- A payment is confirmed when the wallet itself finds the nullifiers and commitments of the call in the pool's events. A transaction hash is not a confirmation.
+- The root covers commitments only. Nullifiers, envelopes, recipients and transaction hashes are taken from the event source. The wallet prefers RPC, uses an indexer for older events, and can rescan everything from another source.
+- RPC is trusted for the root, the ledger number and recent events.
 
 ## Honest claims
 

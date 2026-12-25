@@ -1,6 +1,7 @@
 import { assets, contracts, poolConfig } from "../config";
 import init, {
   type Batch,
+  type FailureCode,
   type Pending,
   type SpendCall,
   type Terms,
@@ -32,6 +33,8 @@ interface Session {
 const scope = globalThis as unknown as WorkerScope;
 const ready = init();
 let session: Session | undefined;
+let newestSeed: string | undefined;
+let provedCall: SpendCall | undefined;
 
 function current(): Session {
   if (!session) throw new Error("the wallet is locked");
@@ -46,7 +49,8 @@ function withoutEnvelopes(event: Batch["events"][number]): PublicEvent {
 
 function snapshot(): Snapshot {
   const { wallet, chain } = current();
-  const expiries = wallet.pending.notes.map(([, expiryLedger]) => expiryLedger);
+  const { spends, hold } = wallet.pending;
+  const expiries = [...spends.map((spend) => spend.expiry_ledger), ...(hold.kind === "until" ? [hold.ledger] : [])];
   return {
     address: wallet.address,
     addressId: wallet.addressId,
@@ -75,7 +79,7 @@ async function claimWallet(): Promise<void> {
   if (!isClaimed) throw new Error("this wallet is already open in another tab, close it there first");
 }
 
-async function openSession(seed: string, key: CryptoKey): Promise<Snapshot> {
+async function openSession(seed: string, key: CryptoKey, isNew = false): Promise<Snapshot> {
   const wallet = Wallet.fromSeed(poolConfig, seed);
   await claimWallet();
   session = { wallet, key, chain: undefined };
@@ -89,7 +93,10 @@ async function openSession(seed: string, key: CryptoKey): Promise<Snapshot> {
     }
   }
   const pending = await readRecord<Sealed>(PENDING_RECORD);
-  if (pending) wallet.restorePending(JSON.parse(await unseal(key, PENDING_RECORD, pending)) as Pending);
+  const restored = pending && (JSON.parse(await unseal(key, PENDING_RECORD, pending)) as Partial<Pending>);
+  if (restored) wallet.restorePending(restored as Pending);
+  if (!isNew && !restored?.spends) wallet.markRestored();
+  await savePending();
   return snapshot();
 }
 
@@ -119,14 +126,14 @@ function prepare(wallet: Wallet, request: SpendRequest, terms: Terms): UnprovenS
 
 const handlers = (enter: (stage: ProvingStage) => void): WalletApi => ({
   hasVault: async () => (await readRecord(VAULT_RECORD)) !== undefined,
-  newSeed: async () => generateSeed(),
+  newSeed: async () => (newestSeed = generateSeed()),
   create: async (seed, passphrase) => {
     if (await readRecord(VAULT_RECORD)) throw new Error("this browser already holds a wallet");
     const text = seed.trim();
     Wallet.fromSeed(poolConfig, text).free();
     const { vault, key } = await createVault(text, passphrase);
     await writeRecord(VAULT_RECORD, vault);
-    return openSession(text, key);
+    return openSession(text, key, text === newestSeed);
   },
   unlock: async (passphrase) => {
     const { seed, key } = await openVault(await storedVault(), passphrase);
@@ -163,14 +170,26 @@ const handlers = (enter: (stage: ProvingStage) => void): WalletApi => ({
     const unproven = timed("build", () => prepare(wallet, request, terms));
     const call: SpendCall = timed("prove", () => unproven.prove());
     timed("check", () => wallet.verifyProof(call));
+    provedCall = call;
     return { call, proofBytes: call.spend.proof.length / 2, milliseconds };
   },
-  reserve: async (nullifiers, expiryLedger) => {
-    current().wallet.reserveNotes(nullifiers, expiryLedger);
+  reserve: async (nullifiers) => {
+    if (!provedCall || provedCall.spend.nullifiers.join() !== nullifiers.join()) throw new Error("only the newest proof can be reserved");
+    current().wallet.reserveSpend(provedCall);
     await savePending();
     return snapshot();
   },
 });
+
+const EXPLANATIONS: Partial<Record<string, string>> = {
+  unresolved: "an earlier transaction was sent and may still land. You can start another one once it has landed or expired, which takes at most 12 minutes",
+  restored: "this wallet was restored, so a transaction it does not know may still land. You can spend again about 12 minutes after the restore",
+} satisfies Partial<Record<FailureCode, string>>;
+
+function explain(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  return EXPLANATIONS[(error as { code?: string }).code ?? ""] ?? error.message;
+}
 
 async function answer({ id, method, parameters }: WorkerRequest): Promise<WorkerResponse> {
   try {
@@ -179,7 +198,7 @@ async function answer({ id, method, parameters }: WorkerRequest): Promise<Worker
     const handler = handlers(enter)[method] as (...values: unknown[]) => Promise<unknown>;
     return { id, kind: "done", value: await handler(...parameters) };
   } catch (error) {
-    return { id, kind: "failed", message: error instanceof Error ? error.message : String(error) };
+    return { id, kind: "failed", message: explain(error) };
   }
 }
 

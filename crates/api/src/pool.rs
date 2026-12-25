@@ -98,6 +98,27 @@ impl EventBody {
             Self::Swap { commitments, .. } => commitments,
         }
     }
+
+    pub fn spend(&self) -> Option<(&[Hex32; 2], [Hex32; 2])> {
+        match self {
+            Self::Deposit { .. } => None,
+            Self::Transfer {
+                nullifiers,
+                commitments,
+                ..
+            }
+            | Self::Withdraw {
+                nullifiers,
+                commitments,
+                ..
+            } => Some((nullifiers, *commitments)),
+            Self::Swap {
+                nullifiers,
+                commitments: [first, second, _],
+                ..
+            } => Some((nullifiers, [*first, *second])),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -48,13 +48,40 @@ const withdraw = wallet.prepareWithdraw(fixture.recipient, 1, "50", { ...terms, 
 assert.equal(withdraw.spend.withdrawal, "50");
 const order = { adapter: fixture.adapter, asset_out: 2, minimum_out: "1", route: "00" };
 assert.equal(wallet.prepareSwap(order, 1, "50", terms).callWithoutProof().order.asset_out, 2);
-wallet.reserveNotes(withdraw.spend.nullifiers, terms.expiry_ledger);
-assert.equal(wallet.pending.notes.length, 1);
-wallet.releaseNotes(withdraw.spend.nullifiers);
-assert.equal(wallet.pending.notes.length, 0);
+const kept = wallet.reserveSpend(withdraw);
+assert.deepEqual(wallet.pending.spends, [kept]);
+assert.deepEqual(wallet.unresolved, [kept]);
+assert.deepEqual(wallet.spendStatus(kept), { kind: "unresolved", expiry_ledger: terms.expiry_ledger });
+failsWith("unresolved", () => wallet.prepareTransfer(fixture.receiver, 1, "5", "", terms));
+failsWith("unknown_retry", () =>
+  wallet.prepareTransfer(fixture.receiver, 1, "5", "", { ...terms, intent: { kind: "retry", id: "00".repeat(32) } }),
+);
+const retry = { ...terms, intent: { kind: "retry", id: kept.id } };
+const retried = wallet.prepareTransfer(fixture.receiver, 1, "5", "", retry).callWithoutProof();
+assert.ok(retried.spend.nullifiers.includes(kept.id));
+const reopened = wasm.Wallet.fromSeed(fixture.config, fixture.seed);
+reopened.restorePending(wallet.pending);
+reopened.apply(fixture.batch);
+assert.deepEqual(reopened.pending, wallet.pending);
+wallet.discardUnsent(kept);
+assert.equal(wallet.pending.spends.length, 0);
+const distant = { ...terms, expiry_ledger: fixture.batch.ledger + wasm.maximumExpiryLedgers() + 1 };
+failsWith("expiry_too_far", () => wallet.prepareTransfer(fixture.receiver, 1, "5", "", distant));
 const { counter } = wallet.prepareDeposit(1, "5");
 const deposits = fixture.batch.events.filter(({ operation }) => operation === "deposit").length;
 assert.ok(counter >= deposits && counter < (deposits + 1) * DEPOSIT_GAP);
+
+const restored = wasm.Wallet.fromSeed(fixture.config, fixture.seed);
+restored.apply(fixture.batch);
+restored.markRestored();
+restored.apply({ ...fixture.batch, events: [] });
+assert.equal(restored.pending.hold.kind, "until");
+failsWith("restored", () => restored.prepareTransfer(fixture.receiver, 1, "5", "", terms));
+restored.restart();
+assert.equal(restored.nextIndex, 0);
+assert.equal(restored.pending.hold.kind, "until");
+restored.apply(fixture.batch);
+assert.deepEqual(restored.balances(), fixture.balances);
 
 const start = performance.now();
 const proved = wallet.prepareTransfer(fixture.receiver, 1, units, "memo", terms).prove();

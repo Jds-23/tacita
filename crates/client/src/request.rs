@@ -1,6 +1,7 @@
+use core::cmp::Reverse;
 use core::fmt;
 
-use api::encoding::{Amount, Hex32, HexBytes};
+use api::encoding::{Amount, Hex32, HexBytes, encode_hex};
 use api::pool::{DepositCall, Order, Spend, SpendCall};
 use spec::binding::{Context, Hash, Operation, swap_body, transfer_body};
 use spec::hash::Digest;
@@ -12,6 +13,7 @@ use crate::envelope::{EnvelopeError, Memo, NotePlaintext, seal};
 use crate::history::encode_change_memo;
 use crate::keys::{DEPOSIT_GAP_LIMIT, OutputLabel, SpendKey};
 use crate::note::{asset_element, commit};
+use crate::pending::{Hold, Intent, MAXIMUM_EXPIRY_LEDGERS, minutes_until};
 use crate::random::{RandomnessUnavailable, random_blinding, random_gap_offset, random_position};
 use crate::secret::SecretDigest;
 use crate::select::{Candidate, Selection, select};
@@ -39,6 +41,14 @@ pub enum RequestError {
     MalformedCall,
     TooManyDuplicates,
     AnotherPool,
+    ExpiryTooFar,
+    Unresolved { id: Hex32, expiry_ledger: u32, ledger: u32 },
+    Restored { expiry_ledger: u32, ledger: u32 },
+    UnknownRetry,
+    RetryAsset,
+    NotesReserved,
+    UnknownNotes,
+    ReusedInputs,
     RandomnessUnavailable,
 }
 
@@ -66,6 +76,36 @@ impl fmt::Display for RequestError {
             Self::MalformedCall => formatter.write_str("call has a malformed field"),
             Self::TooManyDuplicates => formatter.write_str("every swap output for this note was already inserted"),
             Self::AnotherPool => formatter.write_str("the recipient address belongs to another pool or network"),
+            Self::ExpiryTooFar => {
+                write!(
+                    formatter,
+                    "the expiry is more than {MAXIMUM_EXPIRY_LEDGERS} ledgers ahead"
+                )
+            }
+            Self::Unresolved {
+                id,
+                expiry_ledger,
+                ledger,
+            } => write!(
+                formatter,
+                "an earlier payment was sent and may still be executed until ledger {expiry_ledger}, about {} minutes from now. \
+                 Wait for it, retry it (id {}), or say that this is a separate payment",
+                minutes_until(*expiry_ledger, *ledger),
+                encode_hex(&id.0)
+            ),
+            Self::Restored { expiry_ledger, ledger } => write!(
+                formatter,
+                "this wallet was restored, so a payment it does not know may still be executed until ledger {expiry_ledger}, \
+                 about {} minutes from now. Wait, or say that this is a separate payment",
+                minutes_until(*expiry_ledger, *ledger)
+            ),
+            Self::UnknownRetry => {
+                formatter.write_str("no unresolved payment has this id, sync and look at the history")
+            }
+            Self::RetryAsset => formatter.write_str("a retry must spend the same asset as the first attempt"),
+            Self::NotesReserved => formatter.write_str("these notes are reserved by another payment"),
+            Self::UnknownNotes => formatter.write_str("the call spends no unspent note of this wallet"),
+            Self::ReusedInputs => formatter.write_str("these notes need to be merged before they are used again"),
             Self::RandomnessUnavailable => RandomnessUnavailable.fmt(formatter),
         }
     }
@@ -90,6 +130,7 @@ pub struct Terms {
     pub relayer: StellarAddress,
     pub fee: u64,
     pub expiry_ledger: u32,
+    pub intent: Intent,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -230,7 +271,37 @@ impl Inputs {
 }
 
 impl Wallet {
-    pub fn select(&self, asset: u32, amount: u64) -> Selection {
+    pub fn select(&self, asset: u32, amount: u64, intent: &Intent) -> Result<Selection, RequestError> {
+        let _ = asset_element(asset).ok_or(RequestError::InvalidAsset)?;
+        let selection = match intent {
+            Intent::New => {
+                self.require_resolved()?;
+                self.select_free(asset, amount)
+            }
+            Intent::Separate => self.select_free(asset, amount),
+            Intent::Retry { id } => self.select_again(asset, amount, id)?,
+        };
+        Ok(self.refresh(selection))
+    }
+
+    fn require_resolved(&self) -> Result<(), RequestError> {
+        let ledger = self.ledger();
+        if let Some(latest) = self.unresolved().max_by_key(|spend| spend.expiry_ledger) {
+            return Err(RequestError::Unresolved {
+                id: latest.id,
+                expiry_ledger: latest.expiry_ledger,
+                ledger,
+            });
+        }
+        let expiry_ledger = match self.pending().hold {
+            Hold::Clear => return Ok(()),
+            Hold::Undated => ledger.saturating_add(MAXIMUM_EXPIRY_LEDGERS),
+            Hold::Until { ledger } => ledger,
+        };
+        Err(RequestError::Restored { expiry_ledger, ledger })
+    }
+
+    fn select_free(&self, asset: u32, amount: u64) -> Selection {
         let candidates = self
             .notes()
             .iter()
@@ -241,11 +312,72 @@ impl Wallet {
                 value: note.value,
             })
             .collect();
-        match select(candidates, amount) {
-            Selection::Pair(pair) if pair.iter().all(|index| self.was_first(&self.notes()[*index].nullifier)) => {
+        select(candidates, amount)
+    }
+
+    fn select_again(&self, asset: u32, amount: u64, id: &Hex32) -> Result<Selection, RequestError> {
+        let (mut own, mut others) = (Vec::new(), Vec::new());
+        for spend in &self.pending().spends {
+            let group = if spend.id == *id { &mut own } else { &mut others };
+            group.extend(spend.nullifiers);
+        }
+        let unspent = || {
+            self.notes()
+                .iter()
+                .enumerate()
+                .filter(|(_, note)| note.spent_ledger.is_none())
+        };
+        let (anchor, kept) = unspent()
+            .find(|(_, note)| own.contains(id) && note.nullifier == id.0)
+            .ok_or(RequestError::UnknownRetry)?;
+        if kept.asset != asset {
+            return Err(RequestError::RetryAsset);
+        }
+        if kept.value >= amount {
+            return Ok(Selection::Single(anchor));
+        }
+        let mut partners: Vec<_> = unspent()
+            .filter(|(index, note)| *index != anchor && note.asset == asset && !others.contains(&Hex32(note.nullifier)))
+            .collect();
+        let total = |value: u64| u128::from(kept.value) + u128::from(value);
+        let partner = partners
+            .iter()
+            .filter(|(_, note)| total(note.value) >= u128::from(amount))
+            .min_by_key(|(_, note)| (!own.contains(&Hex32(note.nullifier)), note.value));
+        if let Some((index, _)) = partner {
+            return Ok(Selection::Pair([anchor, *index]));
+        }
+        partners.sort_unstable_by_key(|(_, note)| Reverse(note.value));
+        let mut available = u128::from(kept.value);
+        for (count, (_, note)) in partners.iter().enumerate() {
+            available += u128::from(note.value);
+            if available >= u128::from(amount) {
+                return Ok(Selection::Consolidate {
+                    merge: vec![anchor, partners[0].0],
+                    transfers: count.max(1),
+                });
+            }
+        }
+        Ok(Selection::Insufficient { available })
+    }
+
+    fn refresh(&self, selection: Selection) -> Selection {
+        let is_used = |notes: &[usize]| {
+            notes.len() == SPEND_INPUTS
+                && notes
+                    .iter()
+                    .all(|index| self.was_first(&self.notes()[*index].nullifier))
+        };
+        match selection {
+            Selection::Pair(pair) if is_used(&pair) => Selection::Consolidate {
+                merge: vec![pair[0]],
+                transfers: 1,
+            },
+            Selection::Consolidate { mut merge, transfers } if is_used(&merge) => {
+                merge.truncate(1);
                 Selection::Consolidate {
-                    merge: vec![pair[0]],
-                    transfers: 1,
+                    merge,
+                    transfers: transfers.saturating_add(1),
                 }
             }
             selection => selection,
@@ -285,7 +417,7 @@ impl Wallet {
         if amount == 0 {
             return Err(RequestError::ZeroAmount);
         }
-        let selected = self.choose(asset, amount)?;
+        let selected = self.choose(asset, amount, &terms.intent)?;
         self.transfer_from(spend_key, recipient, (asset, amount), &selected, memo, terms)
     }
 
@@ -295,7 +427,7 @@ impl Wallet {
         (asset, amount): (u32, u64),
         terms: &Terms,
     ) -> Result<Option<UnprovenSpend>, RequestError> {
-        match self.select(asset, amount) {
+        match self.select(asset, amount, &terms.intent)? {
             Selection::Single(_) | Selection::Pair(_) => Ok(None),
             Selection::Insufficient { available } => Err(RequestError::Insufficient { available }),
             Selection::Consolidate { merge, .. } => {
@@ -406,9 +538,8 @@ impl Wallet {
         })
     }
 
-    fn choose(&self, asset: u32, amount: u64) -> Result<Vec<usize>, RequestError> {
-        let _ = asset_element(asset).ok_or(RequestError::InvalidAsset)?;
-        match self.select(asset, amount) {
+    fn choose(&self, asset: u32, amount: u64, intent: &Intent) -> Result<Vec<usize>, RequestError> {
+        match self.select(asset, amount, intent)? {
             Selection::Single(index) => Ok(vec![index]),
             Selection::Pair(pair) => Ok(pair.to_vec()),
             Selection::Consolidate { transfers, .. } => Err(RequestError::NeedsConsolidation { transfers }),
@@ -428,7 +559,7 @@ impl Wallet {
         if terms.fee >= withdrawal {
             return Err(RequestError::FeeTooHigh);
         }
-        let selected = self.choose(asset, withdrawal)?;
+        let selected = self.choose(asset, withdrawal, &terms.intent)?;
         let inputs = self.inputs(&selected, asset)?;
         let change = inputs.change(withdrawal)?;
         let change_position = random_position()?;
@@ -445,13 +576,17 @@ impl Wallet {
     }
 
     fn inputs(&self, selected: &[usize], asset: u32) -> Result<Inputs, RequestError> {
-        assert!(!selected.is_empty() && selected.len() <= SPEND_INPUTS);
+        if selected.is_empty() || selected.len() > SPEND_INPUTS {
+            return Err(RequestError::UnknownNotes);
+        }
         let owner = self.address().owner();
         let mut total = 0u128;
         let mut input = |slot: usize| -> Result<(InputWitness, Digest), RequestError> {
             let witness = if let Some(index) = selected.get(slot) {
                 let note = &self.notes()[*index];
-                assert!(note.asset == asset);
+                if note.asset != asset {
+                    return Err(RequestError::InvalidAsset);
+                }
                 total += u128::from(note.value);
                 let path = self.tree().path(note.leaf_index as usize);
                 InputWitness {
@@ -477,13 +612,14 @@ impl Wallet {
         };
         let (first, first_nullifier) = input(0)?;
         let (second, second_nullifier) = input(1)?;
-        assert!(first_nullifier != second_nullifier);
         let (witnesses, nullifiers) = if self.was_first(&encode_digest(&first_nullifier)) {
             ([second, first], [second_nullifier, first_nullifier])
         } else {
             ([first, second], [first_nullifier, second_nullifier])
         };
-        assert!(!self.was_first(&encode_digest(&nullifiers[0])));
+        if nullifiers[0] == nullifiers[1] || self.was_first(&encode_digest(&nullifiers[0])) {
+            return Err(RequestError::ReusedInputs);
+        }
         Ok(Inputs {
             witnesses,
             nullifiers,
@@ -507,6 +643,9 @@ impl Wallet {
         }
         if terms.expiry_ledger < self.ledger() {
             return Err(RequestError::Expired);
+        }
+        if terms.expiry_ledger > self.ledger().saturating_add(MAXIMUM_EXPIRY_LEDGERS) {
+            return Err(RequestError::ExpiryTooFar);
         }
         let outputs: [OutputWitness; SPEND_OUTPUTS as usize] =
             outputs.try_into().map_err(|_| RequestError::MalformedCall)?;

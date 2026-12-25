@@ -13,14 +13,15 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail, ensure};
-use api::encoding::{decode_hex_array, encode_hex};
+use api::encoding::{Hex32, decode_hex_array, encode_hex};
 use api::relayer::QuoteRequest;
 use clap::{Args, Parser, Subcommand};
 use client::address::Address;
 use client::context::{PoolContext, StellarAddress};
 use client::history::{HistoryEntry, HistoryKind, memo_from_text, memo_to_text, printable};
 use client::keys::Seed;
-use client::request::SwapOrder;
+use client::pending::{Intent, minutes_until};
+use client::request::{RequestError, SwapOrder};
 use client::select::Selection;
 use zeroize::Zeroizing;
 
@@ -72,6 +73,18 @@ struct Delivery {
     account_key: Option<PathBuf>,
     #[arg(long, help = "Merge notes first when two are not enough")]
     merge: bool,
+    #[arg(
+        long,
+        value_name = "ID",
+        conflicts_with = "separate",
+        help = "Try an unresolved payment again. It spends a note of the first attempt, so only one can be executed"
+    )]
+    retry: Option<String>,
+    #[arg(
+        long,
+        help = "Pay in addition to every unresolved payment. All of them may be executed"
+    )]
+    separate: bool,
 }
 
 #[derive(Subcommand)]
@@ -157,6 +170,17 @@ fn main() -> ExitCode {
                     eprintln!("{prefix}{}", printable(line));
                 }
             }
+            match error.downcast_ref::<RequestError>() {
+                Some(RequestError::Unresolved { id, .. }) => eprintln!(
+                    "Use --retry {} to try that payment again, or --separate to pay in addition to it.",
+                    encode_hex(&id.0)
+                ),
+                Some(RequestError::Restored { .. }) => {
+                    eprintln!("Use --separate if you made no payment with this seed in the last minutes.");
+                }
+                Some(RequestError::NeedsConsolidation { .. }) => eprintln!("Use --merge to do that automatically."),
+                _ => {}
+            }
             ExitCode::FAILURE
         }
     }
@@ -196,7 +220,8 @@ fn open_vault(arguments: &Arguments, home: &Home) -> Result<Vault> {
         }
         _ => return Vault::open(home, &passphrase(file, false)?),
     };
-    Vault::create(home, seed, &passphrase(file, true)?)
+    let is_restored = matches!(arguments.command, Command::Recover { .. });
+    Vault::create(home, seed, &passphrase(file, true)?, is_restored)
 }
 
 fn run(command: Command, mut session: Session, deployment: &Deployment) -> Result<()> {
@@ -263,8 +288,8 @@ fn run(command: Command, mut session: Session, deployment: &Deployment) -> Resul
             let recipient = read_address(&to, id.as_deref(), session.wallet.context())?;
             let memo = memo_from_text(&memo).context("memo is longer than 36 bytes")?;
             let route = route(&delivery, 0)?;
-            merge(&mut session, &route, &delivery, (asset.id, units))?;
-            let outcome = session.spend(&route, &QuoteRequest::Transfer, |wallet, spend, terms| {
+            let intent = merge(&mut session, &route, &delivery, (asset.id, units))?;
+            let outcome = session.spend(&route, &QuoteRequest::Transfer, intent, |wallet, spend, terms| {
                 wallet.prepare_transfer(spend, &recipient, (asset.id, units), &memo, terms)
             })?;
             println!(
@@ -284,10 +309,10 @@ fn run(command: Command, mut session: Session, deployment: &Deployment) -> Resul
             let units = amount::parse(&amount, asset.decimals)?;
             let recipient = StellarAddress::parse(&to)?;
             let route = route(&delivery, amount::parse(&delivery.max_fee, asset.decimals)?)?;
-            merge(&mut session, &route, &delivery, (asset.id, units))?;
+            let intent = merge(&mut session, &route, &delivery, (asset.id, units))?;
             warn_about_crowd(&session, deployment, asset.id);
             let request = QuoteRequest::Withdraw { asset: asset.id };
-            let outcome = session.spend(&route, &request, |wallet, spend, terms| {
+            let outcome = session.spend(&route, &request, intent, |wallet, spend, terms| {
                 wallet.prepare_withdraw(spend, (asset.id, units), &recipient, terms)
             })?;
             let received = u128::from(units - outcome.fee);
@@ -321,16 +346,17 @@ fn run(command: Command, mut session: Session, deployment: &Deployment) -> Resul
                 route: route_bytes,
             };
             let route = route(&delivery, amount::parse(&delivery.max_fee, sold.decimals)?)?;
-            merge(&mut session, &route, &delivery, (sold.id, units))?;
+            let intent = merge(&mut session, &route, &delivery, (sold.id, units))?;
             warn_about_crowd(&session, deployment, sold.id);
             let request = QuoteRequest::Swap { asset: sold.id };
-            let outcome = session.spend(&route, &request, |wallet, spend, terms| {
+            let outcome = session.spend(&route, &request, intent, |wallet, spend, terms| {
                 wallet.prepare_swap(spend, (sold.id, units), &order, terms)
             })?;
             let entry = session
                 .wallet
                 .history()
-                .last()
+                .iter()
+                .find(|entry| entry.first_leaf == outcome.landing.first_leaf)
                 .context("the swap is missing from history")?;
             println!("{}", describe(entry, deployment));
             print_outcome(&outcome, deployment, sold.id);
@@ -393,18 +419,31 @@ fn route(delivery: &Delivery, maximum_fee: u64) -> Result<Route> {
     }
 }
 
-fn merge(session: &mut Session, route: &Route, delivery: &Delivery, funds: (u32, u64)) -> Result<()> {
+fn intent(delivery: &Delivery) -> Result<Intent> {
+    match &delivery.retry {
+        Some(id) => Ok(Intent::Retry {
+            id: Hex32(decode_hex_array(id).context("payment ID")?),
+        }),
+        None if delivery.separate => Ok(Intent::Separate),
+        None => Ok(Intent::New),
+    }
+}
+
+fn merge(session: &mut Session, route: &Route, delivery: &Delivery, funds: (u32, u64)) -> Result<Intent> {
+    let intent = intent(delivery)?;
     if !delivery.merge {
-        return Ok(());
+        return Ok(intent);
     }
     session.sync()?;
-    if let Selection::Consolidate { transfers, .. } = session.wallet.select(funds.0, funds.1) {
+    if let Selection::Consolidate { transfers, .. } = session.wallet.select(funds.0, funds.1, &intent)? {
         eprintln!("Merging notes with {transfers} transfers first.");
-        for outcome in session.merge(route, funds)? {
+        let (outcomes, intent) = session.merge(route, funds, intent)?;
+        for outcome in outcomes {
             print_receipt(&outcome.receipt);
         }
+        return Ok(intent);
     }
-    Ok(())
+    Ok(intent)
 }
 
 fn warn_about_crowd(session: &Session, deployment: &Deployment, asset: u32) {
@@ -432,6 +471,15 @@ fn print_balances(session: &Session, deployment: &Deployment) {
             let pending = deployment.describe(balance.asset, balance.pending);
             println!("{available}, {pending} pending");
         }
+    }
+    let ledger = session.wallet.ledger();
+    for spend in session.wallet.unresolved() {
+        println!(
+            "unresolved   {} until ledger {}, about {} minutes",
+            encode_hex(&spend.id.0),
+            spend.expiry_ledger,
+            minutes_until(spend.expiry_ledger, ledger)
+        );
     }
 }
 

@@ -2,6 +2,7 @@ use api::encoding::{Amount, Hex32, HexBytes};
 use api::pool::DepositCall;
 use client::context::{PoolContext, StellarAddress};
 use client::history::{self, HistoryKind, memo_to_text};
+use client::pending::{self, Intent};
 use client::request::{self, PreparedDeposit};
 use client::wallet;
 use serde::{Deserialize, Serialize};
@@ -32,6 +33,8 @@ pub struct Terms {
     relayer: String,
     fee: Amount,
     expiry_ledger: u32,
+    #[serde(default)]
+    intent: Intent,
 }
 
 impl Terms {
@@ -40,6 +43,7 @@ impl Terms {
             relayer: StellarAddress::parse(&self.relayer)?,
             fee: self.fee.0,
             expiry_ledger: self.expiry_ledger,
+            intent: self.intent,
         })
     }
 }
@@ -61,6 +65,46 @@ impl SwapOrder {
             minimum_out: self.minimum_out.0,
             route: self.route.0,
         })
+    }
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SpendStatus {
+    Confirmed {
+        ledger: u32,
+        transaction: Hex32,
+        first_leaf: u32,
+    },
+    Contradicted {
+        ledger: u32,
+        transaction: Hex32,
+        first_leaf: u32,
+    },
+    Unresolved {
+        expiry_ledger: u32,
+    },
+    Expired,
+    Replaced,
+}
+
+impl From<pending::SpendStatus> for SpendStatus {
+    fn from(status: pending::SpendStatus) -> Self {
+        match status {
+            pending::SpendStatus::Confirmed(landing) => Self::Confirmed {
+                ledger: landing.ledger,
+                transaction: landing.transaction,
+                first_leaf: landing.first_leaf,
+            },
+            pending::SpendStatus::Contradicted(landing) => Self::Contradicted {
+                ledger: landing.ledger,
+                transaction: landing.transaction,
+                first_leaf: landing.first_leaf,
+            },
+            pending::SpendStatus::Unresolved { expiry_ledger } => Self::Unresolved { expiry_ledger },
+            pending::SpendStatus::Expired => Self::Expired,
+            pending::SpendStatus::Replaced => Self::Replaced,
+        }
     }
 }
 
