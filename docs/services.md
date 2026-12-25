@@ -15,7 +15,7 @@ At startup the relayer sends one transaction from its own account when channel a
 | Variable | Default |
 |---|---|
 | `PQSWAP_DEPLOYMENT` | `deployments/testnet.json` |
-| `PQSWAP_RPC_URL` | `rpc_url` of the deployment |
+| `PQSWAP_RPC_URL` | `rpc_urls` of the deployment; one or more URLs in order of preference, separated by spaces |
 | `PQSWAP_INDEXER_LISTEN` | `127.0.0.1:8701` |
 | `PQSWAP_INDEXER_DATABASE` | `.services/indexer.sqlite`; the script adds the pool address to the name |
 | `PQSWAP_INDEXER_POLL_MS` | `2500` |
@@ -28,6 +28,17 @@ At startup the relayer sends one transaction from its own account when channel a
 
 Neither service speaks TLS. Behind a proxy, limit clients in the proxy: the relayer sees only the proxy's address.
 
+## RPC servers
+
+Both services use the first server of the list that works and return to an earlier one once it answers again. The log names servers by position, because a URL can hold a key.
+
+- A server is checked before use and every 10 seconds while in use: it must serve the right network and be at most 6 ledgers behind the highest ledger any server reported in the last 90 seconds. If its last ledger is more than 60 seconds old, or it does not say, the others are asked too.
+- A server that fails, times out after 10 seconds or sends an answer that cannot be decoded is left for 15 seconds, then for up to 60. If none is left, all are checked again on every request. Requests that wait for the same check share its result.
+- Reads that belong together, such as a simulation and the tree, come from one server.
+- At startup at least one server must answer, otherwise the service exits.
+
+The servers are run by others and see the service's IP address and its requests. They are public, rate limited and without guarantees.
+
 ## Relayer
 
 - Checks the call against its policy, simulates it and signs one argument, `keccak256(public_values)`. It refuses a simulation that asks for any other authorization.
@@ -35,7 +46,9 @@ Neither service speaks TLS. Behind a proxy, limit clients in the proxy: the rela
 - When few leaves are left in a chunk, it adds the next chunk to the footprint, and 0.44 XLM and 3 million instructions to the limits. The unused part is refunded. If a transaction still fails because its footprint or fee was outgrown, the relayer simulates again and sends the same proof, up to three transactions in total.
 - It answers as soon as the network accepts the transaction, and follows it until it lands, fails or expires. The answer means submitted, not confirmed; see `docs/api.md`.
 - Pending calls and the last 4,096 landed ones are kept in the journal, so repeated and conflicting calls are recognised after a restart. The journal holds nullifiers, commitments and transaction hashes, not proofs. If it is deleted while a call is pending, a conflicting call is no longer recognised; the pool still accepts only one of them.
-- During an RPC outage pending calls keep their nullifiers and channel accounts until RPC answers again.
+- During an outage of all RPC servers pending calls keep their nullifiers and channel accounts until one answers again. New calls are refused as `unavailable`.
+- When the answer to a sent transaction is lost, the same signed transaction goes to the next server, so it can land only once. A transaction counts as expired only when a server with the whole period in its history does not have it, and no other server that answers has it or is still before the deadline.
+- A backup server can be a few ledgers behind. The relayer waits up to 30 seconds for it when it refuses a call from an older state, and up to 18 seconds when it reports an older sequence number.
 
 Policy, in stroops unless named otherwise:
 
@@ -47,13 +60,15 @@ A withdrawal or swap that fails on chain pays no fee, so the relayer loses the n
 
 ## Indexer
 
-- Reads pool events from RPC, rebuilds the tree and serves it only while its root equals the pool's root. During an RPC outage it keeps serving the last verified state.
+- Reads pool events from RPC, rebuilds the tree and serves it only while its root equals the pool's root. During an outage of all RPC servers it keeps serving the last verified state.
 - RPC keeps events for about seven days. After a longer gap the indexer restores the missing leaves from the pool's storage. The missing events, including their envelopes, are gone, and the log counts them as `without_events`.
-- If the log says that the root differs, stop the indexer, delete its database and start it again within the seven days.
+- Each update reads from one server and starts again on the next one if that server fails or its events do not match the pool's root. A server that is behind the indexer is not used to go back.
+- If a server lacks older events, the indexer takes them from the server with the longest history. While a server that might have them does not answer, it waits up to 10 minutes before it restores leaves without events.
+- If the log says that the root differs on every server, stop the indexer, delete its database and start it again within the seven days.
 
 ## Check
 
-`scripts/check-services` builds the contracts and binaries and runs the real services against a local ledger that executes the real pool WASM with testnet's fee settings. Most cases use the stub verifier. The wallet case uses the real verifier and real proofs. It sends nothing to testnet. If it fails, it prints the directory with the logs.
+`scripts/check-services` builds the contracts and binaries and runs the real services against a local ledger that executes the real pool WASM with testnet's fee settings. Most cases use the stub verifier. The wallet case uses the real verifier and real proofs. The outage cases put three failing servers in front of that ledger. It sends nothing to testnet. If it fails, it prints the directory with the logs.
 
 ## Logs
 
