@@ -1,1 +1,2 @@
-export const PRODUCT_NAME = "pqswap";
+export const PRODUCT_NAME = "Tacita";
+export const PRODUCT_SLUG = "tacita";

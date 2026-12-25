@@ -1,6 +1,6 @@
 import { type FormEvent, useMemo, useState } from "react";
 import { messageOf } from "../errors";
-import { PRODUCT_NAME } from "../product";
+import { PRODUCT_SLUG } from "../product";
 import type { Session } from "../session";
 import { CopyButton, Problem, saveFile } from "./common";
 
@@ -72,7 +72,7 @@ function WriteSeed({ seed, onContinue }: { seed: string; onContinue: () => void 
       </ol>
       <div className="row">
         <CopyButton text={seed}>Copy seed</CopyButton>
-        <button type="button" className="quiet" onClick={() => saveFile(`${PRODUCT_NAME}-seed.txt`, `${seed}\n`)}>
+        <button type="button" className="quiet" onClick={() => saveFile(`${PRODUCT_SLUG}-seed.txt`, `${seed}\n`)}>
           Save as file
         </button>
       </div>

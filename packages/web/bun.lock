@@ -2,7 +2,7 @@
   "lockfileVersion": 1,
   "workspaces": {
     "": {
-      "name": "@pqswap/web",
+      "name": "@tacita/web",
       "dependencies": {
         "@fontsource-variable/archivo": "5.3.1",
         "@fontsource/spline-sans-mono": "5.3.1",
