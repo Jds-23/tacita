@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+indexer_port="${DEMO_INDEXER_PORT:-8701}"
+relayer_port="${DEMO_RELAYER_PORT:-8702}"
+web_port="${DEMO_WEB_PORT:-4173}"
+friendbot=https://friendbot.stellar.org
+horizon=https://horizon-testnet.stellar.org
+start_attempts=180
+funding_attempts=20
+
+export PQSWAP_DEPLOYMENT=deployments/testnet.json
+export PQSWAP_RELAYER_SECRET_FILE="${PQSWAP_RELAYER_SECRET_FILE:-.services/relayer.secret}"
+export PQSWAP_INDEXER_LISTEN="127.0.0.1:$indexer_port"
+export PQSWAP_RELAYER_LISTEN="127.0.0.1:$relayer_port"
+export WEB_INDEXER_URL="http://$PQSWAP_INDEXER_LISTEN"
+export WEB_RELAYER_URL="http://$PQSWAP_RELAYER_LISTEN"
+web_url="http://127.0.0.1:$web_port/"
+
+say() { echo "demo: $*"; }
+fail() { echo "demo: $*" >&2; exit 1; }
+
+missing=0
+need() {
+  if ! command -v "$1" >/dev/null 2>&1; then
+    echo "demo: $1 is missing. $2" >&2
+    missing=1
+  fi
+}
+need cargo "Install Rust from https://rustup.rs"
+need bun "Install it from https://bun.sh"
+need node "Install it from https://nodejs.org"
+need jq "Install it with your package manager, for example: brew install jq"
+need curl "Install it with your package manager"
+need lsof "Install it with your package manager"
+[ "$missing" = 0 ] || exit 1
+if [ ! -d "$(rustc --print sysroot)/lib/rustlib/wasm32-unknown-unknown" ]; then
+  fail "the Rust target for the browser is missing. Run: rustup target add wasm32-unknown-unknown"
+fi
+rpc="$(jq -er .rpc_url "$PQSWAP_DEPLOYMENT")"
+pool="$(jq -er .pool "$PQSWAP_DEPLOYMENT")"
+export PQSWAP_INDEXER_DATABASE="${PQSWAP_INDEXER_DATABASE:-.services/indexer-$pool.sqlite}"
+curl --silent --fail --max-time 15 --output /dev/null --header 'content-type: application/json' \
+  --data '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' "$rpc" || fail "Stellar testnet does not answer at $rpc. Check the network connection."
+
+is_taken() { lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }
+indexer_answers() {
+  curl --silent --fail --max-time 5 "$WEB_INDEXER_URL/v1/status" | jq -e --arg pool "$pool" '.pool == $pool' >/dev/null 2>&1
+}
+relayer_answers() {
+  curl --silent --fail --max-time 5 --header 'content-type: application/json' --data '{"operation":"transfer"}' "$WEB_RELAYER_URL/v1/quote" |
+    jq -e '.relayer | type == "string"' >/dev/null 2>&1
+}
+web_answers() {
+  local page
+  page="$(curl --silent --fail --max-time 5 "$web_url")" || return 1
+  [[ "$page" == *pqswap* && "$page" == *"$WEB_INDEXER_URL"* && "$page" == *"$WEB_RELAYER_URL"* ]]
+}
+
+reuse_indexer=0
+reuse_relayer=0
+reuse_web=0
+check_port() {
+  local name="$1" port="$2" variable="$3"
+  is_taken "$port" || return 0
+  "${name}_answers" || fail "port $port is used by something that is not the pqswap ${name/web/web app} for this pool. Set $variable to a free port."
+  say "the ${name/web/web app} already runs on port $port, using it and leaving it alone"
+  printf -v "reuse_$name" 1
+}
+check_port indexer "$indexer_port" DEMO_INDEXER_PORT
+check_port relayer "$relayer_port" DEMO_RELAYER_PORT
+check_port web "$web_port" DEMO_WEB_PORT
+
+umask 077
+mkdir -p .services
+packages=()
+[ "$reuse_indexer" = 1 ] || packages+=(--package indexer)
+[ "$reuse_relayer" = 1 ] || packages+=(--package relayer)
+if [ "${#packages[@]}" -gt 0 ]; then
+  say "building the services, the first time takes a few minutes"
+  cargo build --release --locked "${packages[@]}"
+fi
+if [ "$reuse_web" = 0 ]; then
+  say "building the web app, the first time takes a few minutes"
+  scripts/build-client-web web packages/web/src/wasm
+  (cd packages/web && bun install --frozen-lockfile && bun run build --logLevel warn)
+fi
+
+if [ "$reuse_relayer" = 0 ]; then
+  address_file="$PQSWAP_RELAYER_SECRET_FILE.address"
+  if [ ! -e "$PQSWAP_RELAYER_SECRET_FILE" ]; then
+    target/release/relayer create-secret "$PQSWAP_RELAYER_SECRET_FILE" >"$address_file"
+    say "created the testnet relayer account $(cat "$address_file")"
+  fi
+  if [ -e "$address_file" ]; then
+    address="$(cat "$address_file")"
+    for ((attempt = 0; attempt < funding_attempts; attempt += 1)); do
+      curl --silent --fail --max-time 10 --output /dev/null "$horizon/accounts/$address" && break
+      [ "$attempt" -gt 0 ] || say "asking friendbot for test XLM"
+      curl --silent --max-time 30 --output /dev/null "$friendbot/?addr=$address" || true
+      sleep 2
+    done
+    [ "$attempt" -lt "$funding_attempts" ] || fail "friendbot did not fund $address. Open $friendbot/?addr=$address and run this again."
+    say "the relayer account is funded"
+  fi
+fi
+
+processes=()
+stop() {
+  trap - EXIT
+  trap '' INT TERM HUP
+  if [ "${#processes[@]}" -gt 0 ]; then
+    say "stopping what this command started, a pending transaction can take up to 90 seconds"
+    kill -TERM "${processes[@]}" 2>/dev/null || true
+    wait
+  fi
+}
+trap stop EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
+all_alive() {
+  local process
+  for process in ${processes[@]+"${processes[@]}"}; do
+    kill -0 "$process" 2>/dev/null || return 1
+  done
+}
+await() {
+  local name="$1"
+  for ((attempt = 0; attempt < start_attempts; attempt += 1)); do
+    "${name}_answers" && return 0
+    if ! all_alive; then
+      tail -n 20 ".services/$name.log" >&2
+      fail "the $name stopped, its log is .services/$name.log"
+    fi
+    sleep 1
+  done
+  tail -n 20 ".services/$name.log" >&2
+  fail "the $name did not become ready, its log is .services/$name.log"
+}
+if [ "$reuse_indexer" = 0 ]; then
+  target/release/indexer >.services/indexer.log 2>&1 &
+  processes+=("$!")
+  say "starting the indexer on port $indexer_port"
+  await indexer
+fi
+if [ "$reuse_relayer" = 0 ]; then
+  target/release/relayer >.services/relayer.log 2>&1 &
+  processes+=("$!")
+  say "starting the relayer on port $relayer_port, its first start also creates its channel accounts"
+  await relayer
+fi
+if [ "$reuse_web" = 0 ]; then
+  (cd packages/web && exec node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port "$web_port" --strictPort) >.services/web.log 2>&1 &
+  processes+=("$!")
+  await web
+fi
+
+say "ready, open $web_url"
+if [ "${#processes[@]}" = 0 ]; then
+  say "everything was already running, so there is nothing to stop"
+  exit 0
+fi
+say "Ctrl-C stops what this command started"
+while all_alive; do
+  sleep 1
+done
+fail "a service stopped, see the logs in .services"
