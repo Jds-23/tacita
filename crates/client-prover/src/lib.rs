@@ -2,15 +2,10 @@
 
 use core::fmt;
 
-use api::encoding::Hex32;
-use api::pool::SpendCall;
-use client::context::{PoolContext, keccak};
-use client::request::{InputWitness, OutputWitness, Prover, RequestError, SpendWitness, Statement, binding, limbs};
-use p3_field::{PrimeCharacteristicRing, PrimeField32};
-use p3_koala_bear::KoalaBear;
+pub use approval::approval;
+use client::request::{InputWitness, OutputWitness, Prover, SpendWitness, Statement, limbs};
+use p3_field::PrimeField32;
 use prover::{Input, Membership, Output, ProveError, PublicStatement, Secrets, Witness};
-use spec::binding::Hash;
-use spec::note::decode_digest;
 
 pub struct SpendProver;
 
@@ -67,21 +62,6 @@ fn is_same(expected: &Statement, proved: &PublicStatement) -> bool {
         && proved.withdrawal == expected.withdrawal
         && proved.asset.as_canonical_u32() == expected.asset
         && proved.binding == limbs(&expected.binding)
-}
-
-pub fn approval(context: &PoolContext, call: &SpendCall) -> Result<Hash, RequestError> {
-    let spend = call.spend();
-    let digest = |value: &Hex32| decode_digest(&value.0).map_err(|_| RequestError::MalformedCall);
-    let statement = PublicStatement {
-        root: digest(&spend.root)?,
-        nullifiers: [digest(&spend.nullifiers[0])?, digest(&spend.nullifiers[1])?],
-        commitments: [digest(&spend.commitments[0])?, digest(&spend.commitments[1])?],
-        deposit: 0,
-        withdrawal: spend.withdrawal.0,
-        asset: KoalaBear::from_u32(spend.asset),
-        binding: limbs(&binding(context, call)?),
-    };
-    Ok(keccak(&statement.to_bytes()))
 }
 
 impl Prover for SpendProver {

@@ -5,9 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-api = { path = "../api" }
+approval = { path = "../approval" }
 client = { path = "../client" }
 prover = { path = "../prover" }
 p3-field = { workspace = true }
-p3-koala-bear = { workspace = true }
-spec = { path = "../spec" }
