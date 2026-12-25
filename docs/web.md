@@ -31,10 +31,13 @@ bun run build
 - **Seed:** encrypted with AES-GCM under a PBKDF2-SHA-256 key (600,000 rounds) in IndexedDB. It is decrypted only in the worker, except when the user creates it or asks to see it.
 - **Submitted is not confirmed.** A spend is confirmed when its nullifiers and commitments appear in pool events that match the root on chain.
 - **A refusal frees nothing.** The relayer may keep the proof, so the notes stay reserved until the expiry ledger. The only retry offered is the same proof.
+- **One open spend at a time.** While a spend may still land, another one is refused, also from other notes.
+- **Outputs in the pool mean executed.** If the pool holds the outputs of a spend but the indexer names other nullifiers, the page says that it was executed and must not be repeated.
+- **A restored wallet waits.** After a restore from the seed, spending starts about 12 minutes later (144 ledgers), because a payment sent from another device may still land. Deposits work at once.
 - **Product name:** `src/product.ts`.
 
 ## Check
 
 `scripts/check-web` runs the typecheck, production build and browser flows with real proofs. `--testnet` adds a read-only pass against the live pool. Screenshots go to `target/web-screenshots`.
 
-`scripts/web-live` makes a real swap, private transfer and withdrawal on testnet in headless Chrome, against a running `scripts/demo`, and confirms each on Horizon and Stellar RPC. It spends test funds, so run it by hand. `WEB_LIVE_SEED_FILE` is a file with the seed of a wallet that has at least 10 XLM in the pool, `WEB_LIVE_PAYEE` the Stellar address that receives the withdrawal. Screenshots go to `target/live-screenshots`.
+`scripts/web-live` makes a real swap, private transfer and withdrawal on testnet in headless Chrome, against a running `scripts/demo`, and confirms each on Horizon and Stellar RPC. It spends test funds, so run it by hand. `WEB_LIVE_SEED_FILE` is a file with the seed of a wallet that has at least 10 XLM in the pool, `WEB_LIVE_PAYEE` the Stellar address that receives the withdrawal. The restored wallet first waits about 12 minutes before it may spend. Screenshots go to `target/live-screenshots`.
