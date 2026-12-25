@@ -31,6 +31,7 @@ const BASE_RESERVE: u32 = 5_000_000;
 const SETUP_LIFETIME: u32 = 2_000_000;
 const MAXIMUM_TRANSACTION_BYTES: usize = 132_096;
 const EVENT_LIMIT: usize = 10_000;
+const LEDGER_SHIFT: u32 = 32;
 const LEDGERS_PER_SCAN: u32 = 10_000;
 const FUNDED_STROOPS: i64 = 100_000_000_000;
 const STATE_BYTES: u64 = 8_310_000_000;
@@ -465,7 +466,7 @@ impl Ledger {
             Some(cursor) => {
                 let (ledger, position) = cursor.split_once('-').ok_or((-32602, "cursor".to_owned()))?;
                 let parse = |text: &str| text.parse::<u64>().map_err(|_| (-32602, "cursor".to_owned()));
-                (parse(ledger)? as u32, parse(position)? as usize)
+                ((parse(ledger)? >> LEDGER_SHIFT) as u32, parse(position)? as usize)
             }
             None => (params["startLedger"].as_u64().unwrap_or(0) as u32, 0),
         };
@@ -473,6 +474,7 @@ impl Ledger {
             let range = format!("{} - {}", self.oldest, self.sequence);
             return Err((-32600, format!("startLedger must be within the ledger range: {range}")));
         }
+        let cursor = |ledger: u32, position: usize| format!("{}-{position}", u64::from(ledger) << LEDGER_SHIFT);
         let end = (self.sequence + 1).min(first.saturating_add(LEDGERS_PER_SCAN));
         let end = params["endLedger"].as_u64().map_or(end, |last| end.min(last as u32));
         let matching: Vec<_> = self
@@ -484,8 +486,8 @@ impl Ledger {
             .take(limit)
             .collect();
         let cursor = match matching.last() {
-            Some((index, event)) if matching.len() == limit => format!("{}-{}", event.ledger, index + 1),
-            _ => format!("{}-{}", end - 1, u32::MAX),
+            Some((index, event)) if matching.len() == limit => cursor(event.ledger, index + 1),
+            _ => cursor(end - 1, u32::MAX as usize),
         };
         let events: Vec<_> = matching
             .iter()
