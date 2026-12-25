@@ -54,6 +54,10 @@ Binding bodies (`crates/spec/src/binding.rs`), each hashed with keccak256: trans
 
 Events carry everything a wallet or indexer needs: operation, first leaf index, all inserted commitments, nullifiers, envelopes for transfers; `inner`, asset and amount for deposits; `inner_out`, both assets, withdrawal, fee and `got` for swaps.
 
+## Prover randomness
+
+Every proof derives its salt and mask seeds inside the prover, with HKDF-SHA256 over fresh OS randomness, the witness and the public values, under separate labels. No wallet-facing API accepts a seed or generator. Failure of OS randomness is an error. Reused or predictable seeds reveal the spend key.
+
 ## Notes and keys
 
 - Seed: 32 random bytes, never derived from a wallet signature. HKDF-SHA256, salt `network_id || pool strkey`, labels `spend`, `nullifier`, `blinding` and `encryption`. Field keys are 64 bytes through `reduce_digest`.
@@ -66,4 +70,4 @@ Events carry everything a wallet or indexer needs: operation, first leaf index, 
 
 ## Honest claims
 
-Swaps hide who traded, not the assets, amounts or time. Unaudited testnet prototype. 111-bit proven classical soundness by Plonky3's calculator; quantum figure is lower. Stellar account signatures and consensus are not post-quantum. Gloam built the earlier post-quantum pool on Stellar and is credited.
+Swaps hide who traded, not the assets, amounts or time. Unaudited testnet prototype. Soundness is stated with its basis: the Plonky3 calculator figure uses the bound of ePrint 2026/2056 in the random oracle model, and the figure under the older BCIKS20 bound is lower and is always given beside it. For the spike parameters these are 111 and about 91 bits; `docs/circuit.md` holds the current ones. The heuristic quantum figure is about 55 bits. Never say quantum-safe or 128-bit post-quantum. Stellar account signatures and consensus are not post-quantum. Gloam built the earlier post-quantum pool on Stellar and is credited.
