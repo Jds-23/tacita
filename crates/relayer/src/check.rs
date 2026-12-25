@@ -9,7 +9,7 @@ use stellar_strkey::Strkey;
 use crate::policy::{Kind, Policy};
 
 pub const MINIMUM_REMAINING_LEDGERS: u32 = 4;
-pub const MAXIMUM_PROOF_BYTES: usize = 128 << 10;
+pub const MAXIMUM_PROOF_BYTES: usize = 120 << 10;
 const ENVELOPE_BYTES: usize = 1217;
 const HOP_BYTES: usize = 32;
 const MINIMUM_HOPS: usize = 2;
@@ -85,8 +85,8 @@ impl Rules {
     }
 
     fn check_payment(&self, spend: &Spend, kind: Kind) -> Result<(), ErrorCode> {
-        let _ = self.deployment.asset(spend.asset).ok_or(ErrorCode::UnsupportedAsset)?;
-        let fee = self.policy.fee(kind, spend.asset).ok_or(ErrorCode::UnsupportedAsset)?;
+        let asset = self.deployment.asset(spend.asset).ok_or(ErrorCode::UnsupportedAsset)?;
+        let fee = self.policy.fee(kind, asset).ok_or(ErrorCode::UnsupportedAsset)?;
         require(spend.fee.0 >= fee, ErrorCode::FeeTooLow)?;
         require(spend.fee.0 < spend.withdrawal.0, ErrorCode::MalformedRequest)
     }
@@ -107,7 +107,8 @@ impl Rules {
             ErrorCode::MalformedRequest,
         )?;
         require(
-            hops.first().copied() == contract_id(&sold.token) && hops.last().copied() == contract_id(&bought.token),
+            hops.first().copied() == contract_id(&sold.contract)
+                && hops.last().copied() == contract_id(&bought.contract),
             ErrorCode::MalformedRequest,
         )
     }

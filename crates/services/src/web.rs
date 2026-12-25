@@ -21,6 +21,7 @@ impl Refusal {
             | ErrorCode::Expired
             | ErrorCode::UnknownRoot
             | ErrorCode::NullifierSpent
+            | ErrorCode::NullifierPending
             | ErrorCode::DuplicateCommitment
             | ErrorCode::SimulationFailed => StatusCode::CONFLICT,
             ErrorCode::RateLimited => StatusCode::TOO_MANY_REQUESTS,
@@ -48,14 +49,17 @@ pub fn cors() -> CorsLayer {
         .allow_headers([CONTENT_TYPE])
 }
 
+fn malformed(status: StatusCode) -> Response {
+    let error = ErrorCode::MalformedRequest;
+    (status, Json(ErrorBody { error })).into_response()
+}
+
 pub async fn unknown_path() -> Response {
-    (
-        StatusCode::NOT_FOUND,
-        Json(ErrorBody {
-            error: ErrorCode::MalformedRequest,
-        }),
-    )
-        .into_response()
+    malformed(StatusCode::NOT_FOUND)
+}
+
+pub async fn unknown_method() -> Response {
+    malformed(StatusCode::METHOD_NOT_ALLOWED)
 }
 
 pub fn shutdown_signal() -> std::io::Result<impl Future<Output = ()>> {

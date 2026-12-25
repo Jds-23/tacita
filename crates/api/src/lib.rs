@@ -14,6 +14,7 @@ pub enum ErrorCode {
     Expired,
     UnknownRoot,
     NullifierSpent,
+    NullifierPending,
     DuplicateCommitment,
     SimulationFailed,
     RateLimited,

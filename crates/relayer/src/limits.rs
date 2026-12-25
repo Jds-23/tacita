@@ -140,6 +140,9 @@ fn store(path: &Path, spent: Spent) -> std::io::Result<()> {
 
 impl SponsorBudget {
     pub fn open(path: &Path, per_day: u64) -> std::io::Result<Self> {
+        if let Some(directory) = path.parent() {
+            std::fs::create_dir_all(directory)?;
+        }
         let spent = match std::fs::read(path) {
             Ok(bytes) => serde_json::from_slice(&bytes)?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Spent::default(),

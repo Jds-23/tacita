@@ -6,7 +6,7 @@ use api::encoding::Hex32;
 use api::pool::Spend;
 use tokio::sync::watch;
 
-const REMEMBERED_CALLS: usize = 4096;
+pub const REMEMBERED_CALLS: u32 = 4096;
 
 pub type Outcome = Result<Hex32, ErrorCode>;
 pub type CallHash = [u8; 32];
@@ -22,10 +22,19 @@ struct Entry {
     report: watch::Receiver<Report>,
 }
 
+impl Entry {
+    fn conflict(&self) -> ErrorCode {
+        match self.report.borrow().outcome {
+            Some(Ok(_)) => ErrorCode::NullifierSpent,
+            _ => ErrorCode::NullifierPending,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct Keys {
-    nullifiers: [Hex32; 2],
-    commitments: [Hex32; 2],
+    pub nullifiers: [Hex32; 2],
+    pub commitments: [Hex32; 2],
 }
 
 #[derive(Default)]
@@ -73,7 +82,7 @@ impl Claims {
             return if entry.call == call {
                 Ok(Claim::Known(entry.report.clone()))
             } else {
-                Err(ErrorCode::NullifierSpent)
+                Err(entry.conflict())
             };
         }
         if keys.commitments.iter().any(|key| table.commitments.contains_key(key)) {
@@ -99,7 +108,7 @@ impl Claims {
     pub fn settle(&self, keys: Keys) {
         if let Ok(mut table) = self.table.lock() {
             table.settled.push_back(keys);
-            if table.settled.len() > REMEMBERED_CALLS
+            if table.settled.len() > REMEMBERED_CALLS as usize
                 && let Some(oldest) = table.settled.pop_front()
             {
                 table.remove(&oldest);

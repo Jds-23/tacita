@@ -6,23 +6,24 @@ use std::time::{Duration, Instant};
 use api::ErrorCode;
 use api::encoding::Hex32;
 use api::pool::SpendCall;
+use approval::approval;
 use services::chain::{CHUNK_LEAVES, read_tree};
 use services::rpc::{Rpc, RpcError, Simulation, decode_xdr, encode_xdr};
 use services::xdr::{InvokeContractArgs, LedgerKey, ScAddress, SorobanAuthorizationEntry, SorobanTransactionData};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::watch;
 
-use crate::approval::approval;
 use crate::channels::{Channel, Channels, Lease};
 use crate::check::Rules;
 use crate::claims::{CallHash, Claim, Claims, Keys, Outcome, Report};
+use crate::journal::{Journal, JournalError, Record, Stage};
 use crate::limits::SponsorBudget;
 use crate::network::{Acceptance, Finality, follow, read_accounts, send};
 use crate::policy::Kind;
 use crate::secret::Account;
 use crate::transaction::{
-    Body, BuildError, LIFETIME_SECONDS, Signed, build, invocation, now, pool_operation, relayer_authorization,
-    reserve_chunk, sign, unsigned,
+    Body, BuildError, LIFETIME_SECONDS, Signed, allow_other_insertions, build, invocation, now, pool_operation,
+    relayer_authorization, reserve_chunk, sign, unsigned,
 };
 
 const SEQUENCE_ATTEMPTS: usize = 2;
@@ -47,6 +48,7 @@ pub enum Failure {
     UnexpectedAuthorization,
     CostAboveLimit,
     SponsorLimit,
+    Journal,
     Refused(&'static str),
     FailedOnChain(&'static str),
     NotIncluded,
@@ -61,6 +63,7 @@ impl fmt::Display for Failure {
             Self::UnexpectedAuthorization => formatter.write_str("unexpected authorization"),
             Self::CostAboveLimit => formatter.write_str("cost above limit"),
             Self::SponsorLimit => formatter.write_str("sponsor limit"),
+            Self::Journal => formatter.write_str("submission journal"),
             Self::Refused(reason) => write!(formatter, "network refused: {reason}"),
             Self::FailedOnChain(reason) => write!(formatter, "failed on chain: {reason}"),
             Self::NotIncluded => formatter.write_str("not included"),
@@ -71,6 +74,12 @@ impl fmt::Display for Failure {
 impl From<RpcError> for Failure {
     fn from(_: RpcError) -> Self {
         Self::Rpc
+    }
+}
+
+impl From<JournalError> for Failure {
+    fn from(_: JournalError) -> Self {
+        Self::Journal
     }
 }
 
@@ -90,10 +99,12 @@ impl Failure {
     pub fn code(self) -> ErrorCode {
         match self {
             Self::Code(code) => code,
-            Self::UnexpectedAuthorization | Self::CostAboveLimit | Self::FailedOnChain(_) => ErrorCode::SimulationFailed,
+            Self::UnexpectedAuthorization | Self::CostAboveLimit | Self::FailedOnChain(_) => {
+                ErrorCode::SimulationFailed
+            }
             Self::SponsorLimit => ErrorCode::RateLimited,
             Self::Encoding => ErrorCode::MalformedRequest,
-            Self::Rpc | Self::Refused(_) | Self::NotIncluded => ErrorCode::Unavailable,
+            Self::Rpc | Self::Journal | Self::Refused(_) | Self::NotIncluded => ErrorCode::Unavailable,
         }
     }
 }
@@ -105,6 +116,7 @@ pub struct Relayer {
     pub account: Account,
     pub channels: Channels,
     pub claims: Claims,
+    pub journal: Journal,
     pub sponsor: SponsorBudget,
     pub ledger: AtomicU32,
 }
@@ -123,6 +135,8 @@ struct Sending {
 }
 
 struct Approved {
+    call: CallHash,
+    keys: Keys,
     invocation: InvokeContractArgs,
     authorization: SorobanAuthorizationEntry,
 }
@@ -169,42 +183,98 @@ impl Relayer {
         let ledger = self.ledger().ok_or(ErrorCode::Unavailable)?;
         self.rules.check(&call, ledger)?;
         let keys = Keys::from(call.spend());
-        match self.claims.claim(&keys, call_hash(&call)?)? {
+        let hash = call_hash(&call)?;
+        match self.claims.claim(&keys, hash)? {
             Claim::Known(report) => Ok(report),
             Claim::New(sender) => {
                 let report = sender.subscribe();
                 let relayer = Arc::clone(self);
-                tokio::spawn(async move { relayer.process(call, keys, sender).await });
+                tokio::spawn(async move { relayer.process(call, hash, keys, sender).await });
                 Ok(report)
             }
         }
     }
 
-    async fn process(&self, call: SpendCall, keys: Keys, sender: watch::Sender<Report>) {
+    async fn process(&self, call: SpendCall, hash: CallHash, keys: Keys, sender: watch::Sender<Report>) {
         let kind = Kind::of(&call);
-        let result = self.relay(&call, kind, &sender).await;
-        match &result {
-            Ok(_) => self.claims.settle(keys),
-            Err(failure) => {
-                services::log!(crate::SERVICE, "{} failed: {failure}", kind.name());
-                self.claims.release(&keys);
-            }
+        let result = match self.approve(&call, hash, &keys) {
+            Ok(approved) => self.relay(&call, &approved, kind, &sender).await,
+            Err(failure) => Err(failure),
+        };
+        if let Err(failure) = &result {
+            services::log!(crate::SERVICE, "{} failed: {failure}", kind.name());
         }
-        sender.send_modify(|report| report.outcome = Some(result.map_err(Failure::code)));
+        self.finish(&hash, keys, &sender, result.map_err(Failure::code));
     }
 
-    fn approve(&self, call: &SpendCall) -> Result<Approved, Failure> {
+    fn finish(&self, call: &CallHash, keys: Keys, sender: &watch::Sender<Report>, outcome: Outcome) {
+        let saved = if outcome.is_ok() {
+            self.journal.landed(call)
+        } else {
+            self.journal.forget(call)
+        };
+        if let Err(error) = saved {
+            services::log!(crate::SERVICE, "{error}");
+        }
+        sender.send_modify(|report| report.outcome = Some(outcome));
+        if outcome.is_ok() {
+            self.claims.settle(keys);
+        } else {
+            self.claims.release(&keys);
+        }
+    }
+
+    pub fn resume(self: &Arc<Self>) -> Result<usize, JournalError> {
+        let records = self.journal.load()?;
+        let mut pending = 0;
+        for record in records {
+            let Ok(Claim::New(sender)) = self.claims.claim(&record.keys, record.call) else {
+                continue;
+            };
+            if record.stage != Stage::Sending {
+                sender.send_modify(|report| report.accepted = Some(record.transaction));
+            }
+            if record.stage == Stage::Landed {
+                sender.send_modify(|report| report.outcome = Some(Ok(record.transaction)));
+                self.claims.settle(record.keys);
+                continue;
+            }
+            pending += 1;
+            let relayer = Arc::clone(self);
+            tokio::spawn(async move { relayer.finish_record(record, sender).await });
+        }
+        Ok(pending)
+    }
+
+    async fn finish_record(&self, record: Record, sender: watch::Sender<Report>) {
+        let finality = follow(&self.rpc, &record.transaction, record.deadline).await;
+        services::log!(crate::SERVICE, "resumed call {finality:?}");
+        let outcome = match finality {
+            Finality::Succeeded => Ok(record.transaction),
+            Finality::Failed(_) | Finality::Expired => Err(ErrorCode::Unavailable),
+        };
+        self.finish(&record.call, record.keys, &sender, outcome);
+    }
+
+    fn approve(&self, call: &SpendCall, hash: CallHash, keys: &Keys) -> Result<Approved, Failure> {
         let invocation = invocation(&self.pool, call)?;
-        let approval = approval(&self.rules.context, call)?;
+        let approval = approval(&self.rules.context, call).map_err(|_| Failure::Encoding)?;
         let authorization = relayer_authorization(&invocation, &approval)?;
         Ok(Approved {
+            call: hash,
+            keys: keys.clone(),
             invocation,
             authorization,
         })
     }
 
-    async fn relay(&self, call: &SpendCall, kind: Kind, sender: &watch::Sender<Report>) -> Result<Hex32, Failure> {
-        let approved = self.approve(call)?;
+    async fn relay(
+        &self,
+        call: &SpendCall,
+        approved: &Approved,
+        kind: Kind,
+        sender: &watch::Sender<Report>,
+    ) -> Result<Hex32, Failure> {
         let mut lease = self.channels.lease().await.ok_or(ErrorCode::Unavailable)?;
         let mut failed = None;
         for _ in 0..CHAIN_ATTEMPTS {
@@ -213,14 +283,17 @@ impl Relayer {
             let started = Instant::now();
             let last_ledger = call.spend().expiry_ledger;
             let sending = self
-                .send(&approved, last_ledger, kind, &mut lease, failed.as_ref())
+                .send(approved, last_ledger, kind, &mut lease, failed.as_ref())
                 .await?;
             let sent = started.elapsed();
             let hash = sending.signed.hash;
             if sending.acceptance == Acceptance::Accepted {
+                if let Err(error) = self.journal.submitted(&approved.call) {
+                    services::log!(crate::SERVICE, "{error}");
+                }
                 sender.send_modify(|report| report.accepted = Some(hash));
             }
-            let finality = follow(&self.rpc, &sending.signed).await;
+            let finality = follow(&self.rpc, &hash, sending.signed.deadline).await;
             let channel = lease.channel();
             channel.sequence = match finality {
                 Finality::Succeeded | Finality::Failed(_) => channel.sequence.map(|sequence| sequence + 1),
@@ -293,6 +366,13 @@ impl Relayer {
             if reserved > 0 && !self.sponsor.reserve(reserved) {
                 return Err(Failure::SponsorLimit);
             }
+            if let Err(error) = self
+                .journal
+                .start(&approved.call, &approved.keys, &signed.hash, signed.deadline)
+            {
+                self.sponsor.refund(reserved);
+                return Err(error.into());
+            }
             match send(&self.rpc, &signed).await {
                 Ok(Acceptance::Refused(reason)) => {
                     self.sponsor.refund(reserved);
@@ -351,6 +431,7 @@ impl Relayer {
         let encoded = encode_xdr(&probe)?;
         let (simulation, tree) = tokio::join!(self.rpc.simulate(&encoded), read_tree(&self.rpc, &self.pool));
         let mut data = accepted_simulation(&simulation?, &approved.authorization)?;
+        allow_other_insertions(&mut data)?;
         let next_index = tree?.next_index;
         let in_flight = u32::from(self.rules.policy.channels) * LEAVES_PER_SPEND;
         if next_index % CHUNK_LEAVES + in_flight >= CHUNK_LEAVES {
@@ -400,14 +481,12 @@ fn accepted_simulation(
 }
 
 pub async fn answer(mut report: watch::Receiver<Report>) -> Outcome {
-    let settled = tokio::time::timeout(ANSWER_WINDOW, report.wait_for(|report| report.outcome.is_some()))
-        .await
-        .map(|settled| settled.map(|report| *report));
-    if let Ok(Ok(settled)) = settled {
-        return settled.outcome.unwrap_or(Err(ErrorCode::Unavailable));
+    let is_decided = |report: &Report| report.outcome.is_some() || report.accepted.is_some();
+    let decided = tokio::time::timeout(ANSWER_WINDOW, report.wait_for(is_decided)).await;
+    match decided {
+        Ok(Ok(report)) => report
+            .outcome
+            .unwrap_or_else(|| report.accepted.ok_or(ErrorCode::Unavailable)),
+        Ok(Err(_)) | Err(_) => Err(ErrorCode::Unavailable),
     }
-    let latest = *report.borrow();
-    latest
-        .outcome
-        .unwrap_or_else(|| latest.accepted.ok_or(ErrorCode::Unavailable))
 }

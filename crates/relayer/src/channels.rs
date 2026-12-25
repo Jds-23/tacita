@@ -242,7 +242,7 @@ impl Treasury<'_> {
         if let Acceptance::Refused(reason) = send(self.rpc, &signed).await? {
             return Err(FundingError::Refused(reason));
         }
-        match follow(self.rpc, &signed).await {
+        match follow(self.rpc, &signed.hash, signed.deadline).await {
             Finality::Succeeded => Ok(()),
             Finality::Failed(reason) => Err(FundingError::Refused(reason)),
             Finality::Expired => Err(FundingError::Refused("expired")),

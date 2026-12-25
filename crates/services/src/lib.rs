@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod call;
 pub mod chain;
 pub mod deployment;
 pub mod event;

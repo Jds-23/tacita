@@ -1,17 +1,17 @@
 use core::time::Duration;
 
+use api::encoding::Hex32;
 use services::rpc::{Rpc, RpcError, SendStatus, TransactionStatus, decode_xdr, encode_xdr};
 use services::xdr::{
     AccountEntry, AccountId, LedgerEntryData, LedgerKey, LedgerKeyAccount, OperationResult, OperationResultTr,
     TransactionResult, TransactionResultResult,
 };
 
-use crate::transaction::{Signed, now};
+use crate::transaction::Signed;
 
 const SEND_WINDOW: Duration = Duration::from_secs(30);
 const RETRY_DELAY: Duration = Duration::from_millis(1500);
 const FOLLOW_DELAY: Duration = Duration::from_millis(1000);
-const CLOCK_SKEW_SECONDS: u64 = 300;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Acceptance {
@@ -67,8 +67,8 @@ pub async fn send(rpc: &Rpc, signed: &Signed) -> Result<Acceptance, RpcError> {
     }
 }
 
-pub async fn follow(rpc: &Rpc, signed: &Signed) -> Finality {
-    let hash = signed.hash.to_string();
+pub async fn follow(rpc: &Rpc, transaction: &Hex32, deadline: u64) -> Finality {
+    let hash = transaction.to_string();
     loop {
         if let Ok(reply) = rpc.transaction(&hash).await {
             match reply.status {
@@ -76,14 +76,11 @@ pub async fn follow(rpc: &Rpc, signed: &Signed) -> Finality {
                 TransactionStatus::Failed => return Finality::Failed(result_name(reply.result_xdr.as_deref())),
                 TransactionStatus::NotFound => {
                     let closed: u64 = reply.latest_ledger_close_time.parse().unwrap_or(0);
-                    if closed > signed.deadline {
+                    if closed > deadline {
                         return Finality::Expired;
                     }
                 }
             }
-        }
-        if now() > signed.deadline.saturating_add(CLOCK_SKEW_SECONDS) {
-            return Finality::Expired;
         }
         tokio::time::sleep(FOLLOW_DELAY).await;
     }

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["contracts/verifier", "contracts/pool", "contracts/adapter", "contracts/stub-verifier", "contracts/hostile", "crates/contract-check", "crates/testnet-check", "crates/statement", "crates/proof-system", "crates/bench", "crates/fixture", "crates/browser", "crates/prover", "crates/spec", "crates/vectors", "crates/api", "crates/client", "crates/client-check", "crates/cli", "crates/client-wasm", "crates/client-prover", "crates/services", "crates/indexer", "crates/relayer", "crates/services-check"]
+members = ["contracts/verifier", "contracts/pool", "contracts/adapter", "contracts/stub-verifier", "contracts/hostile", "crates/contract-check", "crates/testnet-check", "crates/statement", "crates/proof-system", "crates/bench", "crates/fixture", "crates/browser", "crates/prover", "crates/spec", "crates/vectors", "crates/api", "crates/client", "crates/client-check", "crates/cli", "crates/client-wasm", "crates/client-prover", "crates/approval", "crates/services", "crates/indexer", "crates/relayer", "crates/services-check"]
 
 [workspace.dependencies]
 soroban-sdk = "=30.0.0"

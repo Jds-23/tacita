@@ -1,9 +1,9 @@
 #![forbid(unsafe_code)]
 
-mod approval;
 mod channels;
 mod check;
 mod claims;
+mod journal;
 mod limits;
 mod network;
 mod policy;
@@ -29,13 +29,14 @@ use axum::{Json, Router};
 use serde::de::DeserializeOwned;
 use services::deployment::Deployment;
 use services::rpc::Rpc;
-use services::web::{Refusal, cors, shutdown_signal, unknown_path};
+use services::web::{Refusal, cors, shutdown_signal, unknown_method, unknown_path};
 use tokio::sync::Semaphore;
 use zeroize::Zeroizing;
 
 use crate::channels::{Channels, Treasury};
 use crate::check::{MAXIMUM_PROOF_BYTES, Rules};
 use crate::claims::Claims;
+use crate::journal::Journal;
 use crate::limits::{RateLimit, SponsorBudget};
 use crate::policy::{Kind, Policy};
 use crate::secret::Account;
@@ -46,6 +47,7 @@ const DEFAULT_DEPLOYMENT: &str = "deployments/testnet.json";
 const DEFAULT_LISTEN: &str = "127.0.0.1:8702";
 const DEFAULT_POLICY: &str = "scripts/relayer-policy.json";
 const DEFAULT_SECRET: &str = ".services/relayer.secret";
+const DEFAULT_JOURNAL: &str = ".services/submissions.sqlite";
 const DEFAULT_SPONSOR: &str = ".services/sponsor.json";
 const MAXIMUM_QUOTE_BYTES: usize = 1 << 10;
 const MAXIMUM_SUBMIT_BYTES: usize = 2 * MAXIMUM_PROOF_BYTES + (16 << 10);
@@ -86,7 +88,7 @@ async fn quote(
         rules
             .deployment
             .asset(asset)
-            .and_then(|asset| rules.policy.fee(kind, asset.id))
+            .and_then(|asset| rules.policy.fee(kind, asset))
             .ok_or(Refusal(ErrorCode::UnsupportedAsset))
     };
     let fee = match request {
@@ -189,6 +191,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let policy = Policy::load(&PathBuf::from(setting("PQSWAP_RELAYER_POLICY", DEFAULT_POLICY)))?;
     let listen: SocketAddr = setting("PQSWAP_RELAYER_LISTEN", DEFAULT_LISTEN).parse()?;
     let sponsor = PathBuf::from(setting("PQSWAP_RELAYER_SPONSOR_FILE", DEFAULT_SPONSOR));
+    let journal = PathBuf::from(setting("PQSWAP_RELAYER_JOURNAL", DEFAULT_JOURNAL));
     let rpc = Rpc::new(&setting("PQSWAP_RPC_URL", &deployment.rpc_url))?;
     rpc.require_network(&deployment.network_passphrase).await?;
     let channels = policy.channels;
@@ -196,6 +199,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         pool: deployment.pool.parse().map_err(|_| "pool address is invalid")?,
         channels: Channels::new(&account, channels),
         claims: Claims::default(),
+        journal: Journal::open(&journal)?,
         sponsor: SponsorBudget::open(&sponsor, policy.sponsored_stroops_per_day)?,
         ledger: AtomicU32::new(rpc.health().await?.latest_ledger),
         rules: Rules {
@@ -209,6 +213,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
     });
     let operations = treasury(&relayer).maintain().await?;
     services::log!(SERVICE, "accounts ready after {operations} operations");
+    let resumed = relayer.resume()?;
+    services::log!(SERVICE, "resumed {resumed} unfinished calls");
     let policy = &relayer.rules.policy;
     let shared = Arc::new(Shared {
         quotes: RateLimit::new(policy.quotes_per_minute),
@@ -220,6 +226,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         .route(QUOTE_PATH, post(quote))
         .route(SUBMIT_PATH, post(submit))
         .fallback(unknown_path)
+        .method_not_allowed_fallback(unknown_method)
         .layer(cors())
         .with_state(shared);
     let listener = tokio::net::TcpListener::bind(listen).await?;

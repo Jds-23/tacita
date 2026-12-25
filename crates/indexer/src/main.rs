@@ -24,7 +24,7 @@ use axum::{Json, Router};
 use services::chain::TreeState;
 use services::deployment::Deployment;
 use services::rpc::Rpc;
-use services::web::{Refusal, cors, shutdown_signal, unknown_path};
+use services::web::{Refusal, cors, shutdown_signal, unknown_method, unknown_path};
 use tokio::sync::Semaphore;
 
 use crate::store::Store;
@@ -91,12 +91,12 @@ impl Shared {
     }
 }
 
-fn require_full_range(range: Result<Query<RangeQuery>, QueryRejection>, maximum: u32) -> Result<u32, Refusal> {
+fn require_range(range: Result<Query<RangeQuery>, QueryRejection>, maximum: u32) -> Result<RangeQuery, Refusal> {
     let Query(range) = range.map_err(|_| Refusal(ErrorCode::MalformedRequest))?;
-    if range.limit != maximum {
+    if range.limit == 0 || range.limit > maximum {
         return Err(ErrorCode::OutOfRange.into());
     }
-    Ok(range.from)
+    Ok(range)
 }
 
 fn require_known(from: u32, verified: &Verified) -> Result<(), Refusal> {
@@ -122,14 +122,14 @@ async fn leaves(
     State(shared): State<Arc<Shared>>,
     range: Result<Query<RangeQuery>, QueryRejection>,
 ) -> Answer<LeavesResponse> {
-    let from = require_full_range(range, MAXIMUM_LEAVES)?;
+    let RangeQuery { from, limit } = require_range(range, MAXIMUM_LEAVES)?;
     shared.read(|verified| {
         require_known(from, verified)?;
         let leaves = verified
             .leaves
             .iter()
             .skip(from as usize)
-            .take(MAXIMUM_LEAVES as usize)
+            .take(limit as usize)
             .copied()
             .collect();
         Ok(Json(LeavesResponse { from, leaves }))
@@ -140,13 +140,13 @@ async fn events(
     State(shared): State<Arc<Shared>>,
     range: Result<Query<RangeQuery>, QueryRejection>,
 ) -> Answer<EventsResponse> {
-    let from = require_full_range(range, MAXIMUM_EVENTS)?;
+    let RangeQuery { from, limit } = require_range(range, MAXIMUM_EVENTS)?;
     let next_index = shared.read(|verified| require_known(from, verified).map(|()| verified.state.next_index))?;
     let _permit = shared.reads.acquire().await.map_err(|_| UNAVAILABLE)?;
     let reader = Arc::clone(&shared);
     let events = tokio::task::spawn_blocking(move || {
         let store = reader.reader.lock().map_err(|_| UNAVAILABLE)?;
-        store.events(from, next_index, MAXIMUM_EVENTS).map_err(|_| UNAVAILABLE)
+        store.events(from, next_index, limit).map_err(|_| UNAVAILABLE)
     })
     .await
     .map_err(|_| UNAVAILABLE)??;
@@ -175,15 +175,21 @@ fn report(progress: &Progress) {
 async fn follow(shared: Arc<Shared>, mut indexer: Indexer, period: Duration) {
     let mut interval = tokio::time::interval(period);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut trouble = String::new();
     loop {
         interval.tick().await;
         match indexer.advance().await {
             Ok(progress) => {
                 report(&progress);
+                trouble.clear();
                 shared.publish(&indexer, progress.state);
             }
             Err(error) => {
-                services::log!(SERVICE, "{error}");
+                let text = error.to_string();
+                if text != trouble {
+                    services::log!(SERVICE, "{text}");
+                    trouble = text;
+                }
                 if matches!(
                     error,
                     SyncError::RootMismatch { .. } | SyncError::ConflictingEvent { .. }
@@ -208,7 +214,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let rpc = Rpc::new(&setting("PQSWAP_RPC_URL", &deployment.rpc_url))?;
     rpc.require_network(&deployment.network_passphrase).await?;
     let writer = Store::open(&database)?;
-    let contents = writer.load(&deployment.pool, deployment.pool_ledger)?;
+    let contents = writer.load(&deployment.pool, deployment.deployed_ledger)?;
     let source = Source {
         rpc,
         pool: deployment.pool.parse().map_err(|_| "pool address is invalid")?,
@@ -227,6 +233,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         .route(LEAVES_PATH, get(leaves))
         .route(EVENTS_PATH, get(events))
         .fallback(unknown_path)
+        .method_not_allowed_fallback(unknown_method)
         .layer(cors())
         .with_state(Arc::clone(&shared));
     let listener = tokio::net::TcpListener::bind(listen).await?;

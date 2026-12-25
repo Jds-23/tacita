@@ -12,7 +12,8 @@ pub struct Asset {
     pub id: u32,
     pub code: String,
     pub issuer: Option<String>,
-    pub token: String,
+    pub contract: String,
+    pub decimals: u32,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -20,7 +21,7 @@ pub struct Deployment {
     pub network_passphrase: String,
     pub rpc_url: String,
     pub pool: String,
-    pub pool_ledger: u32,
+    pub deployed_ledger: u32,
     pub verifier: String,
     pub adapter: String,
     pub assets: Vec<Asset>,

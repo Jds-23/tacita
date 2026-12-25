@@ -117,6 +117,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "approval"
+version = "0.1.0"
+dependencies = [
+ "api",
+ "client",
+ "p3-field",
+ "p3-koala-bear",
+ "spec",
+ "statement",
+]
+
+[[package]]
 name = "arbitrary"
 version = "1.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -692,12 +704,10 @@ dependencies = [
 name = "client-prover"
 version = "0.1.0"
 dependencies = [
- "api",
+ "approval",
  "client",
  "p3-field",
- "p3-koala-bear",
  "prover",
- "spec",
 ]
 
 [[package]]
@@ -2986,18 +2996,18 @@ name = "relayer"
 version = "0.1.0"
 dependencies = [
  "api",
+ "approval",
  "axum",
  "client",
  "ed25519-dalek 3.0.0",
  "getrandom 0.4.4",
  "hkdf",
- "p3-field",
+ "rusqlite",
  "serde",
  "serde_json",
  "services",
  "sha2 0.11.3",
  "spec",
- "statement",
  "stellar-strkey",
  "tokio",
  "zeroize",
@@ -3438,10 +3448,13 @@ dependencies = [
  "axum",
  "client",
  "ed25519-dalek 3.0.0",
+ "hkdf",
  "p3-field",
  "p3-koala-bear",
+ "rand 0.10.1",
  "reqwest",
  "rusqlite",
+ "serde",
  "serde_json",
  "services",
  "sha2 0.11.3",
@@ -3450,6 +3463,7 @@ dependencies = [
  "spec",
  "statement",
  "stellar-strkey",
+ "stellar-xdr",
  "stub-verifier",
  "tokio",
 ]

@@ -6,3 +6,4 @@ testnet-output
 packages/prover-web/src/wasm/
 packages/prover-web/dist/
 node_modules/
+.services/

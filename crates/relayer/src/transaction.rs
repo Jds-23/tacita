@@ -1,45 +1,24 @@
-use core::fmt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use api::encoding::{Hex32, HexBytes};
-use api::pool::{Order, Spend, SpendCall};
+use api::encoding::Hex32;
+use services::call::bytes;
+pub use services::call::{BuildError, invocation};
 use services::chain::leaves_key;
 use services::xdr::{
-    self, AccountId, HostFunction, InvokeContractArgs, InvokeHostFunctionOp, LedgerBounds, Memo, MuxedAccount,
-    Operation, OperationBody, Preconditions, PreconditionsV2, PublicKey, ScAddress, ScMap, ScVal, SequenceNumber,
-    SorobanAuthorizationEntry, SorobanAuthorizedFunction, SorobanAuthorizedInvocation, SorobanCredentials,
-    SorobanTransactionData, TimeBounds, TimePoint, Transaction, TransactionEnvelope, TransactionExt,
-    TransactionV1Envelope, VecM,
+    AccountId, HostFunction, InvokeContractArgs, InvokeHostFunctionOp, LedgerBounds, Memo, MuxedAccount, Operation,
+    OperationBody, Preconditions, PreconditionsV2, PublicKey, ScAddress, SequenceNumber, SorobanAuthorizationEntry,
+    SorobanAuthorizedFunction, SorobanAuthorizedInvocation, SorobanCredentials, SorobanTransactionData, TimeBounds,
+    TimePoint, Transaction, TransactionEnvelope, TransactionExt, TransactionV1Envelope, VecM,
 };
 
 use crate::secret::Account;
 
 pub const LIFETIME_SECONDS: u64 = 90;
 const CHUNK_WRITE_BYTES: u32 = 2_400;
-const CHUNK_FEE_STROOPS: i64 = 400_000;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BuildError;
-
-impl fmt::Display for BuildError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("cannot encode the transaction")
-    }
-}
-
-impl std::error::Error for BuildError {}
-
-impl From<xdr::Error> for BuildError {
-    fn from(_: xdr::Error) -> Self {
-        Self
-    }
-}
-
-impl From<()> for BuildError {
-    fn from((): ()) -> Self {
-        Self
-    }
-}
+const HEADROOM_INSTRUCTIONS: u32 = 2_000_000;
+const HEADROOM_FEE_STROOPS: i64 = 10_000;
+const CHUNK_INSTRUCTIONS: u32 = 3_000_000;
+const CHUNK_FEE_STROOPS: i64 = 4_400_000;
 
 pub struct Signed {
     pub envelope: TransactionEnvelope,
@@ -64,71 +43,6 @@ pub fn now() -> u64 {
 pub fn muxed(account: &AccountId) -> MuxedAccount {
     let AccountId(PublicKey::PublicKeyTypeEd25519(key)) = account;
     MuxedAccount::Ed25519(key.clone())
-}
-
-fn bytes(value: &[u8]) -> Result<ScVal, BuildError> {
-    Ok(ScVal::Bytes(value.to_vec().try_into()?))
-}
-
-fn pair(values: &[Hex32; 2]) -> Result<ScVal, BuildError> {
-    tuple(vec![bytes(&values[0].0)?, bytes(&values[1].0)?])
-}
-
-fn tuple(values: Vec<ScVal>) -> Result<ScVal, BuildError> {
-    Ok(ScVal::Vec(Some(xdr::ScVec(values.try_into()?))))
-}
-
-fn address(text: &str) -> Result<ScVal, BuildError> {
-    Ok(ScVal::Address(text.parse::<ScAddress>()?))
-}
-
-fn structure(fields: Vec<(&str, ScVal)>) -> Result<ScVal, BuildError> {
-    let entries = fields
-        .into_iter()
-        .map(|(name, value)| Ok((ScVal::Symbol(name.try_into()?), value)))
-        .collect::<Result<Vec<_>, BuildError>>()?;
-    Ok(ScVal::Map(Some(ScMap::sorted_from(entries)?)))
-}
-
-fn spend_value(spend: &Spend) -> Result<ScVal, BuildError> {
-    structure(vec![
-        ("proof", bytes(&spend.proof.0)?),
-        ("root", bytes(&spend.root.0)?),
-        ("nullifiers", pair(&spend.nullifiers)?),
-        ("commitments", pair(&spend.commitments)?),
-        ("withdrawal", ScVal::U64(spend.withdrawal.0)),
-        ("asset", ScVal::U32(spend.asset)),
-        ("expiry_ledger", ScVal::U32(spend.expiry_ledger)),
-        ("relayer", address(&spend.relayer)?),
-        ("fee", ScVal::U64(spend.fee.0)),
-    ])
-}
-
-fn order_value(order: &Order) -> Result<ScVal, BuildError> {
-    structure(vec![
-        ("adapter", address(&order.adapter)?),
-        ("asset_out", ScVal::U32(order.asset_out)),
-        ("minimum_out", ScVal::U64(order.minimum_out.0)),
-        ("inner_out", bytes(&order.inner_out.0)?),
-        ("route", bytes(&order.route.0)?),
-    ])
-}
-
-fn envelopes_value(envelopes: &[HexBytes; 2]) -> Result<ScVal, BuildError> {
-    tuple(vec![bytes(&envelopes[0].0)?, bytes(&envelopes[1].0)?])
-}
-
-pub fn invocation(pool: &ScAddress, call: &SpendCall) -> Result<InvokeContractArgs, BuildError> {
-    let (function, argument) = match call {
-        SpendCall::Transfer { envelopes, .. } => ("transfer", envelopes_value(envelopes)?),
-        SpendCall::Withdraw { recipient, .. } => ("withdraw", address(recipient)?),
-        SpendCall::Swap { order, .. } => ("swap", order_value(order)?),
-    };
-    Ok(InvokeContractArgs {
-        contract_address: pool.clone(),
-        function_name: function.try_into()?,
-        args: vec![spend_value(call.spend())?, argument].try_into()?,
-    })
 }
 
 pub fn relayer_authorization(
@@ -163,6 +77,17 @@ pub fn pool_operation(
     })
 }
 
+fn enlarge(data: &mut SorobanTransactionData, instructions: u32, fee: i64) -> Result<(), BuildError> {
+    let resources = &mut data.resources;
+    resources.instructions = resources.instructions.checked_add(instructions).ok_or(BuildError)?;
+    data.resource_fee = data.resource_fee.checked_add(fee).ok_or(BuildError)?;
+    Ok(())
+}
+
+pub fn allow_other_insertions(data: &mut SorobanTransactionData) -> Result<(), BuildError> {
+    enlarge(data, HEADROOM_INSTRUCTIONS, HEADROOM_FEE_STROOPS)
+}
+
 pub fn reserve_chunk(data: &mut SorobanTransactionData, pool: &ScAddress, chunk: u32) -> Result<(), BuildError> {
     let key = leaves_key(pool, chunk).map_err(|_| BuildError)?;
     let mut writable = data.resources.footprint.read_write.to_vec();
@@ -176,8 +101,7 @@ pub fn reserve_chunk(data: &mut SorobanTransactionData, pool: &ScAddress, chunk:
         .write_bytes
         .checked_add(CHUNK_WRITE_BYTES)
         .ok_or(BuildError)?;
-    data.resource_fee = data.resource_fee.checked_add(CHUNK_FEE_STROOPS).ok_or(BuildError)?;
-    Ok(())
+    enlarge(data, CHUNK_INSTRUCTIONS, CHUNK_FEE_STROOPS)
 }
 
 pub fn build(source: &AccountId, body: Body, deadline: u64) -> Result<Transaction, BuildError> {

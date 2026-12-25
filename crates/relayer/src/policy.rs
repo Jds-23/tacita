@@ -4,8 +4,9 @@ use std::path::Path;
 
 use api::pool::SpendCall;
 use serde::Deserialize;
+use services::deployment::Asset;
 
-pub const STROOPS_PER_WHOLE: u64 = 10_000_000;
+const ACCOUNT_RESERVE_STROOPS: u64 = 10_000_000;
 const MAXIMUM_CHANNELS: u8 = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +42,13 @@ pub struct MaximumCost {
     pub swap: u64,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Price {
+    pub withdraw: u64,
+    pub swap: u64,
+}
+
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PerMinute {
@@ -56,6 +64,7 @@ pub struct Policy {
     pub channel_target_stroops: i64,
     pub inclusion_fee_stroops: u32,
     pub maximum_cost_stroops: MaximumCost,
+    pub fee_stroops: Price,
     pub sponsored_stroops_per_day: u64,
     pub stroops_per_whole_asset: BTreeMap<u32, u64>,
     pub quote_ledgers: u32,
@@ -92,6 +101,15 @@ impl Policy {
         if policy.channel_minimum_stroops <= 0 || policy.channel_target_stroops < policy.channel_minimum_stroops {
             return Err(PolicyError::Invalid("channel balances"));
         }
+        let kinds = [Kind::Transfer, Kind::Withdraw, Kind::Swap];
+        let most_expensive = kinds
+            .map(|kind| policy.maximum_cost(kind))
+            .into_iter()
+            .max()
+            .unwrap_or(0);
+        if most_expensive.saturating_add(ACCOUNT_RESERVE_STROOPS) > policy.channel_minimum_stroops.unsigned_abs() {
+            return Err(PolicyError::Invalid("channel minimum does not cover one transaction"));
+        }
         if policy.stroops_per_whole_asset.values().any(|value| *value == 0) {
             return Err(PolicyError::Invalid("asset value"));
         }
@@ -114,12 +132,14 @@ impl Policy {
         }
     }
 
-    pub fn fee(&self, kind: Kind, asset: u32) -> Option<u64> {
-        if kind == Kind::Transfer {
-            return Some(0);
-        }
-        let value = u128::from(*self.stroops_per_whole_asset.get(&asset)?);
-        let scaled = u128::from(self.maximum_cost(kind)) * u128::from(STROOPS_PER_WHOLE);
+    pub fn fee(&self, kind: Kind, asset: &Asset) -> Option<u64> {
+        let price = match kind {
+            Kind::Transfer => return Some(0),
+            Kind::Withdraw => self.fee_stroops.withdraw,
+            Kind::Swap => self.fee_stroops.swap,
+        };
+        let value = u128::from(*self.stroops_per_whole_asset.get(&asset.id)?);
+        let scaled = u128::from(price).checked_mul(10u128.checked_pow(asset.decimals)?)?;
         u64::try_from(scaled.div_ceil(value)).ok()
     }
 }
