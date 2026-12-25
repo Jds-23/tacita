@@ -1,4 +1,4 @@
-# pqswap
+# Tacita
 
 **Private token swaps on Stellar testnet.** You trade on a public exchange, and the public record does not say who traded.
 
@@ -64,6 +64,8 @@ More detail: [SPEC.md](SPEC.md), [docs/circuit.md](docs/circuit.md), [docs/contr
 TODO(coordinator): replace this whole section after the next deployment. Sources: [deployments/testnet.json](deployments/testnet.json) and [handoff/testnet-real-results.json](handoff/testnet-real-results.json).
 
 **These transactions came from an automated test run on 25 December 2026, using our own test accounts.** They are not trades by real users. The proofs in them were made by the native prover, not in a browser.
+
+This deployment predates the rename to Tacita and uses the old protocol labels, so a wallet built from the current source cannot spend from it.
 
 ### Contracts
 
@@ -142,8 +144,8 @@ This creates an empty wallet, downloads the pool's events and checks them agains
 
 ```sh
 cargo build --release --package cli
-target/release/pqswap --wallet ./demo-wallet init
-target/release/pqswap --wallet ./demo-wallet sync
+target/release/tacita --wallet ./demo-wallet init
+target/release/tacita --wallet ./demo-wallet sync
 ```
 
 Without an indexer, `sync` works only while the network's RPC server still holds the pool's events, about seven days.
@@ -155,9 +157,9 @@ TODO(coordinator): confirm these commands on testnet with the relayer; so far on
 ```sh
 stellar keys generate demo --network testnet --fund
 (umask 077; stellar keys secret demo > demo.key)
-target/release/pqswap --wallet ./demo-wallet deposit XLM 50 --account-key demo.key
-target/release/pqswap --wallet ./demo-wallet swap XLM 15 --into TUSDC --min-out 5 --account-key demo.key
-target/release/pqswap --wallet ./demo-wallet balance
+target/release/tacita --wallet ./demo-wallet deposit XLM 50 --account-key demo.key
+target/release/tacita --wallet ./demo-wallet swap XLM 15 --into TUSDC --min-out 5 --account-key demo.key
+target/release/tacita --wallet ./demo-wallet balance
 rm demo.key
 ```
 
@@ -170,7 +172,7 @@ This deploys your own copy, then runs every step in the table above, including t
 ```sh
 rm deployments/testnet.json
 scripts/deploy-testnet
-for name in user relayer attacker; do stellar keys generate "pqswap-$name" --network testnet --fund; done
+for name in user relayer attacker; do stellar keys generate "tacita-$name" --network testnet --fund; done
 cargo run --release --package testnet-check -- deployments/testnet.json my-results.json
 ```
 
