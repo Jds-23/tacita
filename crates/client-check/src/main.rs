@@ -33,5 +33,9 @@ fn main() {
         let detail = check();
         println!("ok {name}: {detail} [{} ms]", start.elapsed().as_millis());
     }
+    if let Some(path) = std::env::args().nth(2) {
+        let fixture = scenario::browser_fixture().to_string();
+        std::fs::write(&path, fixture).unwrap_or_else(|error| panic!("{path}: {error}"));
+    }
     println!("client checks passed");
 }

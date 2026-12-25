@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use api::encoding::{Amount, HexBytes};
+use api::encoding::{Amount, HexBytes, encode_hex};
 use api::pool::{DepositCall, EventBody, PoolEvent, SpendCall};
 use client::address::Address;
 use client::context::StellarAddress;
@@ -709,4 +709,57 @@ pub fn random_operations() -> String {
         assert_recovers(person, &pool);
     }
     format!("{counts:?}, balances equal pool holdings, every wallet recovers")
+}
+
+pub fn browser_fixture() -> serde_json::Value {
+    let mut pool = SimulatedPool::new();
+    let (mut sender, receiver) = (Person::new(30), Person::new(31));
+    for amount in [100, 250, 400] {
+        deposit(&sender, &mut pool, 1, amount);
+        sender.sync(&pool);
+    }
+    let memo = memo_from_text("hello").expect("memo fits");
+    let transfer = sender
+        .wallet
+        .prepare_transfer(
+            &sender.spend,
+            receiver.wallet.address(),
+            (1, 420),
+            &memo,
+            &terms(&pool, 0),
+        )
+        .expect("funded");
+    spend(&mut pool, transfer);
+    sender.sync(&pool);
+    let swap = sender
+        .wallet
+        .prepare_swap(&sender.spend, (1, 200), &order(2, 1), &terms(&pool, 1))
+        .expect("funded");
+    spend(&mut pool, swap);
+    sender.sync(&pool);
+    let context = context(1);
+    let balances: Vec<_> = sender
+        .wallet
+        .balances()
+        .iter()
+        .map(|balance| serde_json::json!({"asset": balance.asset, "available": balance.available.to_string(), "pending": "0"}))
+        .collect();
+    serde_json::json!({
+        "config": {
+            "network_id": encode_hex(&context.network),
+            "pool": context.pool.to_string(),
+            "verifier": context.verifier.to_string(),
+        },
+        "seed": *sender.seed.to_text(),
+        "address": sender.wallet.address().to_text(),
+        "address_id": encode_hex(sender.wallet.address().id()),
+        "viewing_key": *sender.wallet.viewing().to_text(&context),
+        "receiver": receiver.wallet.address().to_text(),
+        "receiver_seed": *receiver.seed.to_text(),
+        "batch": pool.batch(0),
+        "balances": balances,
+        "relayer": RELAYER,
+        "recipient": RECIPIENT,
+        "adapter": ADAPTER,
+    })
 }

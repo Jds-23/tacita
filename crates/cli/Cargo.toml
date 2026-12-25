@@ -1,0 +1,28 @@
+[package]
+name = "cli"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "pqswap"
+path = "src/main.rs"
+
+[dependencies]
+api = { path = "../api" }
+client = { path = "../client" }
+spec = { path = "../spec" }
+anyhow = "1"
+argon2 = { version = "=0.6.0", features = ["zeroize"] }
+chacha20poly1305 = "=0.11.0"
+clap = { version = "=4.6.10", features = ["derive"] }
+ed25519-dalek = { version = "=3.0.0", features = ["zeroize"] }
+getrandom = "=0.4.4"
+rpassword = "=7.5.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "=0.11.3"
+stellar-strkey = "=1.0.0"
+stellar-xdr = { version = "=30.0.0", default-features = false, features = ["std", "alloc", "base64"] }
+ureq = "=3.6.0"
+zeroize = "=1.9.2"

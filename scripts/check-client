@@ -1,6 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-cargo run --release --package client-check -- vectors
-cargo build --package client --target wasm32-unknown-unknown
-cargo fmt --package api --package client --package client-check --check
+output=target/client-wasm
+mkdir -p "$output"
+cargo run --release --package client-check -- vectors "$output/fixture.json"
+cargo build --release --package client-wasm --target wasm32-unknown-unknown
+wasm-bindgen --target nodejs --out-dir "$output/node" target/wasm32-unknown-unknown/release/client_wasm.wasm
+node scripts/client-wasm.mjs "$output/node/client_wasm.js" "$output/fixture.json"
+cargo build --release --package cli
+dependencies="$(cargo tree --package cli --edges normal)"
+if [[ "$dependencies" == *client-check* ]]; then
+  echo "the release binary depends on the stub prover" >&2
+  exit 1
+fi
+cargo fmt --package api --package client --package client-check --package client-wasm --package cli --check

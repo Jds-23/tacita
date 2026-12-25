@@ -47,7 +47,7 @@ impl fmt::Display for SyncError {
 
 impl std::error::Error for SyncError {}
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Batch {
     pub events: Vec<PoolEvent>,
     pub next_index: u32,
@@ -211,6 +211,12 @@ impl Wallet {
                 self.pending.notes.push((*nullifier, expiry_ledger));
             }
         }
+    }
+
+    pub fn release_notes(&mut self, nullifiers: &[Hex32]) {
+        self.pending
+            .notes
+            .retain(|(nullifier, _)| !nullifiers.contains(nullifier));
     }
 
     pub fn reserve_deposit(&mut self, counter: u32, expiry_ledger: u32) {

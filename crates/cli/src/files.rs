@@ -1,0 +1,74 @@
+use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::io::{ErrorKind, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use zeroize::Zeroizing;
+
+const DIRECTORY_MODE: u32 = 0o700;
+const FILE_MODE: u32 = 0o600;
+const OTHERS_MASK: u32 = 0o077;
+const LOCK_NAME: &str = "lock";
+const SECRET_LIMIT: u64 = 4096;
+
+pub struct Home {
+    directory: PathBuf,
+    _lock: File,
+}
+
+impl Home {
+    pub fn open(directory: &Path) -> Result<Self> {
+        DirBuilder::new()
+            .recursive(true)
+            .mode(DIRECTORY_MODE)
+            .create(directory)
+            .with_context(|| format!("cannot create {}", directory.display()))?;
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(FILE_MODE)
+            .open(directory.join(LOCK_NAME))?;
+        lock.try_lock().context("another pqswap process is using this wallet")?;
+        Ok(Self {
+            directory: directory.to_owned(),
+            _lock: lock,
+        })
+    }
+
+    pub fn read(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        match fs::read(self.directory.join(name)) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error).with_context(|| format!("cannot read {name}")),
+        }
+    }
+
+    pub fn write(&self, name: &str, bytes: &[u8]) -> Result<()> {
+        let temporary = self.directory.join(format!("{name}.new"));
+        let mut file = OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .mode(FILE_MODE)
+            .open(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        fs::rename(&temporary, self.directory.join(name))?;
+        File::open(&self.directory)?.sync_all()?;
+        Ok(())
+    }
+}
+
+pub fn read_secret(path: &Path) -> Result<Zeroizing<String>> {
+    let metadata = fs::metadata(path).with_context(|| format!("cannot read {}", path.display()))?;
+    if metadata.permissions().mode() & OTHERS_MASK != 0 {
+        bail!("{} is readable by other users, run chmod 600 on it", path.display());
+    }
+    if metadata.len() > SECRET_LIMIT {
+        bail!("{} is too large to be a secret", path.display());
+    }
+    let text = Zeroizing::new(fs::read_to_string(path)?);
+    Ok(Zeroizing::new(text.trim().to_owned()))
+}

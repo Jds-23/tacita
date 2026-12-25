@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+
+const [modulePath, fixturePath] = process.argv.slice(2);
+const wasm = createRequire(import.meta.url)(resolve(modulePath));
+const fixture = JSON.parse(readFileSync(fixturePath, "utf8"));
+const ENVELOPE_HEX = 2 * 1217;
+const fails = (action) => assert.throws(action, Error);
+
+const wallet = wasm.Wallet.fromSeed(fixture.config, fixture.seed);
+assert.equal(wallet.address, fixture.address);
+assert.equal(wallet.addressId, fixture.address_id);
+assert.equal(wallet.exportViewingKey(), fixture.viewing_key);
+assert.equal(wasm.addressId(fixture.address), fixture.address_id);
+fails(() => wallet.apply({ ...fixture.batch, root: "00".repeat(32) }));
+assert.equal(wallet.nextIndex, 0);
+wallet.apply(fixture.batch);
+assert.equal(wallet.nextIndex, fixture.batch.next_index);
+assert.deepEqual(wallet.balances(), fixture.balances);
+assert.deepEqual(
+  wallet.history().map((entry) => entry.kind),
+  ["deposited", "deposited", "deposited", "sent", "swapped"],
+);
+
+const receiver = wasm.Wallet.fromSeed(fixture.config, fixture.receiver_seed);
+receiver.apply(fixture.batch);
+assert.deepEqual(receiver.balances(), [{ asset: 1, available: "420", pending: "0" }]);
+assert.equal(receiver.history()[0].memo, "hello");
+
+const terms = { relayer: fixture.relayer, fee: "0", expiry_ledger: fixture.batch.ledger + 10 };
+const units = fixture.balances[0].available;
+assert.deepEqual(wallet.funding(1, units), { kind: "ready" });
+assert.equal(wallet.funding(1, "18446744073709551615").kind, "insufficient");
+const transfer = wallet.prepareTransfer(fixture.receiver, 1, units, "memo", terms).callWithoutProof();
+assert.equal(transfer.operation, "transfer");
+assert.deepEqual(transfer.envelopes.map((envelope) => envelope.length), [ENVELOPE_HEX, ENVELOPE_HEX]);
+const again = wallet.prepareTransfer(fixture.receiver, 1, units, "memo", terms).callWithoutProof();
+assert.notDeepEqual(again.envelopes, transfer.envelopes);
+const withdraw = wallet.prepareWithdraw(fixture.recipient, 1, "50", { ...terms, fee: "1" }).callWithoutProof();
+assert.equal(withdraw.spend.withdrawal, "50");
+const order = { adapter: fixture.adapter, asset_out: 2, minimum_out: "1", route: "00" };
+assert.equal(wallet.prepareSwap(order, 1, "50", terms).callWithoutProof().order.asset_out, 2);
+wallet.reserveNotes(withdraw.spend.nullifiers, terms.expiry_ledger);
+assert.equal(wallet.pending.notes.length, 1);
+wallet.releaseNotes(withdraw.spend.nullifiers);
+assert.equal(wallet.pending.notes.length, 0);
+assert.equal(wallet.prepareDeposit(1, "5").counter, 3);
+
+const watcher = wasm.Wallet.fromViewingKey(fixture.config, fixture.viewing_key);
+watcher.apply(fixture.batch);
+assert.deepEqual(watcher.balances(), fixture.balances);
+assert.equal(watcher.canSpend, false);
+fails(() => watcher.prepareWithdraw(fixture.recipient, 1, "50", terms));
+
+for (const units of ["", "-1", "1.5", "01", "18446744073709551616"]) fails(() => wallet.prepareDeposit(1, units));
+fails(() => wasm.Wallet.fromSeed(fixture.config, "pqseed1"));
+fails(() => wasm.Wallet.fromSeed({}, fixture.seed));
+fails(() => wasm.addressId("AAAA"));
+assert.notEqual(wasm.generateSeed(), wasm.generateSeed());
+console.log("ok wasm client");
