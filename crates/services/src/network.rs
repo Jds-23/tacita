@@ -1,5 +1,6 @@
 use core::time::Duration;
 
+use crate::chain::{CATCH_UP_ATTEMPTS, CATCH_UP_DELAY};
 use crate::rpc::{Rpc, RpcError, SendStatus, TransactionReply, TransactionStatus, decode_xdr, encode_xdr};
 use api::encoding::Hex32;
 use stellar_xdr::{
@@ -135,12 +136,17 @@ fn account_key(account: &AccountId) -> LedgerKey {
 
 pub async fn read_accounts(rpc: &Rpc, accounts: &[AccountId]) -> Result<Vec<Option<AccountEntry>>, RpcError> {
     let keys: Vec<_> = accounts.iter().map(account_key).collect();
-    let entries = rpc.entries(&keys).await?;
-    Ok(keys
-        .iter()
-        .map(|key| match entries.get(key) {
-            Some(LedgerEntryData::Account(account)) => Some(account.clone()),
-            _ => None,
-        })
-        .collect())
+    let newest_seen = rpc.highest_ledger();
+    for _ in 0..CATCH_UP_ATTEMPTS {
+        let entries = rpc.entries(&keys).await?;
+        if entries.ledger >= newest_seen {
+            let account = |key| match entries.get(key) {
+                Some(LedgerEntryData::Account(account)) => Some(account.clone()),
+                _ => None,
+            };
+            return Ok(keys.iter().map(account).collect());
+        }
+        tokio::time::sleep(CATCH_UP_DELAY).await;
+    }
+    Err(RpcError::Behind)
 }

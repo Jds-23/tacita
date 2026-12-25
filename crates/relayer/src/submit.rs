@@ -30,8 +30,6 @@ use crate::policy::Kind;
 
 const SEQUENCE_ATTEMPTS: usize = 2;
 const CHAIN_ATTEMPTS: usize = 3;
-const CATCH_UP_ATTEMPTS: usize = 12;
-const CATCH_UP_DELAY: Duration = Duration::from_millis(1500);
 const ANSWER_WINDOW: Duration = Duration::from_secs(50);
 const LEAVES_PER_SPEND: u32 = 3;
 const STALE_SEQUENCE: &str = "TxBadSeq";
@@ -292,7 +290,6 @@ impl Relayer {
                 Finality::Succeeded | Finality::Failed(_) => channel.sequence.map(|sequence| sequence + 1),
                 Finality::Expired => None,
             };
-            channel.used = channel.used.max(channel.sequence.unwrap_or(0));
             services::log!(
                 crate::SERVICE,
                 "{} {finality:?} fee_limit {} accepted_ms {} final_ms {}",
@@ -396,22 +393,12 @@ impl Relayer {
 
     async fn next_sequence(&self, channel: &mut Channel) -> Result<i64, Failure> {
         if channel.sequence.is_none() {
-            channel.sequence = Some(self.read_sequence(channel).await?);
+            let accounts = read_accounts(&self.rpc, &[channel.account.id()]).await?;
+            let account = accounts.into_iter().flatten().next().ok_or(Failure::Rpc)?;
+            channel.sequence = Some(account.seq_num.0);
         }
         let next = channel.sequence.and_then(|sequence| sequence.checked_add(1));
         next.ok_or(Failure::Encoding)
-    }
-
-    async fn read_sequence(&self, channel: &Channel) -> Result<i64, Failure> {
-        for _ in 0..CATCH_UP_ATTEMPTS {
-            let accounts = read_accounts(&self.rpc, &[channel.account.id()]).await?;
-            let account = accounts.into_iter().flatten().next().ok_or(Failure::Rpc)?;
-            if account.seq_num.0 >= channel.used {
-                return Ok(account.seq_num.0);
-            }
-            tokio::time::sleep(CATCH_UP_DELAY).await;
-        }
-        Err(Failure::Rpc)
     }
 
     async fn price(

@@ -10,8 +10,8 @@ use crate::rpc::{Entries, MAXIMUM_KEYS, Rpc, RpcError, Simulation};
 
 pub const CHUNK_LEAVES: u32 = 64;
 pub const CHUNKS_PER_READ: u32 = MAXIMUM_KEYS as u32 - 1;
-const CATCH_UP_ATTEMPTS: usize = 20;
-const CATCH_UP_DELAY: Duration = Duration::from_millis(1500);
+pub(crate) const CATCH_UP_ATTEMPTS: usize = 20;
+pub(crate) const CATCH_UP_DELAY: Duration = Duration::from_millis(1500);
 const TREE_KEY: &str = "Tree";
 const LEAVES_KEY: &str = "Leaves";
 

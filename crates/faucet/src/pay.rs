@@ -35,9 +35,10 @@ const CHAIN_ATTEMPTS: usize = 3;
 const STALE_SEQUENCE: &str = "TxBadSeq";
 const SEQUENCE_PAUSE: Duration = Duration::from_secs(2);
 const LEAVES_IN_FLIGHT: u32 = 12;
-const FUNDING_ATTEMPTS: usize = 10;
+const FUNDING_ATTEMPTS: usize = 24;
 const FUNDING_PAUSE: Duration = Duration::from_millis(1500);
 const BALANCE_PERIOD: Duration = Duration::from_secs(10);
+const BALANCE_RETRY: Duration = Duration::from_secs(2);
 const UNKNOWN_BALANCE: u64 = u64::MAX;
 
 type Outcome = Result<Hex32, ErrorCode>;
@@ -374,21 +375,14 @@ impl Faucet {
 
     async fn read_account(&self) -> Result<Option<AccountEntry>, RpcError> {
         let found = read_accounts(&self.rpc, &[self.account.id()]).await;
-        let balance = match &found {
-            Ok(accounts) => accounts
-                .iter()
-                .flatten()
-                .next()
-                .map_or(0, |account| u64::try_from(account.balance).unwrap_or(0)),
-            Err(_) => UNKNOWN_BALANCE,
-        };
+        let found = found.map(|accounts| accounts.into_iter().flatten().next());
+        let balance = found.as_ref().map_or(UNKNOWN_BALANCE, balance_of);
         self.state.balance.store(balance, Ordering::Relaxed);
-        Ok(found?.into_iter().flatten().next())
+        found
     }
 
     async fn balance(&self) -> Result<u64, RpcError> {
-        self.read_account().await?;
-        Ok(self.state.balance.load(Ordering::Relaxed))
+        Ok(balance_of(&self.read_account().await?))
     }
 
     async fn require_funds(&self) -> Result<(), Failure> {
@@ -459,7 +453,8 @@ impl Faucet {
 
     pub async fn keep_funded(self: Arc<Self>) {
         loop {
-            tokio::time::sleep(BALANCE_PERIOD).await;
+            let is_known = self.state.balance.load(Ordering::Relaxed) != UNKNOWN_BALANCE;
+            tokio::time::sleep(if is_known { BALANCE_PERIOD } else { BALANCE_RETRY }).await;
             let low = self.policy.low_balance_stroops;
             if let Ok(balance) = self.balance().await
                 && balance < low
@@ -474,6 +469,11 @@ impl Faucet {
         self.state.is_stopping.store(true, Ordering::Relaxed);
         let _turn = self.state.turn.lock().await;
     }
+}
+
+fn balance_of(account: &Option<AccountEntry>) -> u64 {
+    let balance = account.as_ref().map(|account| account.balance);
+    balance.and_then(|balance| u64::try_from(balance).ok()).unwrap_or(0)
 }
 
 fn next_sequence(account: &AccountEntry) -> Result<i64, Failure> {
