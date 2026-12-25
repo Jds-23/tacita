@@ -95,7 +95,15 @@ impl RateLimit {
         }
     }
 
+    pub fn has_room(&self, address: IpAddr) -> bool {
+        self.check(address, 0.0)
+    }
+
     pub fn admit(&self, address: IpAddr) -> bool {
+        self.check(address, 1.0)
+    }
+
+    fn check(&self, address: IpAddr, taken: f64) -> bool {
         let client = self.hasher.hash_one(network_prefix(address));
         let now = Instant::now();
         let Ok(mut buckets) = self.buckets.lock() else {
@@ -119,8 +127,8 @@ impl RateLimit {
         if !bucket.has_token() || !total.has_token() {
             return false;
         }
-        bucket.tokens -= 1.0;
-        total.tokens -= 1.0;
+        bucket.tokens -= taken;
+        total.tokens -= taken;
         true
     }
 }

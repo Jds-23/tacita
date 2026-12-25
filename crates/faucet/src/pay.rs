@@ -189,7 +189,8 @@ impl Faucet {
         if let Some(transaction) = self.journal.paid(&inner).map_err(|_| ErrorCode::Unavailable)? {
             return Ok(watch::channel(Some(Ok(transaction))).1);
         }
-        if waiting.len() >= self.policy.waiting {
+        let is_open = self.has_deposits_left().map_err(|_| ErrorCode::Unavailable)? && self.clients.has_room(client);
+        if !is_open || waiting.len() >= self.policy.waiting {
             return Err(ErrorCode::RateLimited);
         }
         let (sender, report) = watch::channel(None);
@@ -229,7 +230,7 @@ impl Faucet {
             }
             match self.submit(&inner, &deposit, &account, data, report).await {
                 Ok((transaction, Finality::Succeeded)) => {
-                    self.journal.landed(&inner)?;
+                    self.record(self.journal.landed(&inner));
                     return Ok(transaction);
                 }
                 Ok((_, Finality::Failed(reason))) => failure = Failure::FailedOnChain(reason),
@@ -246,8 +247,18 @@ impl Faucet {
         Err(failure)
     }
 
+    fn record(&self, saved: Result<(), JournalError>) {
+        if let Err(error) = saved {
+            services::log!(SERVICE, "{error}");
+        }
+    }
+
+    fn has_deposits_left(&self) -> Result<bool, JournalError> {
+        Ok(self.journal.today()? < self.policy.deposits_per_day.total)
+    }
+
     fn admit(&self, client: IpAddr) -> Result<(), Failure> {
-        let is_allowed = self.journal.today()? < self.policy.deposits_per_day.total && self.clients.admit(client);
+        let is_allowed = self.has_deposits_left()? && self.clients.admit(client);
         is_allowed.then_some(()).ok_or(ErrorCode::RateLimited.into())
     }
 
@@ -342,7 +353,7 @@ impl Faucet {
         let started = std::time::Instant::now();
         match send(&self.rpc, &signed).await {
             Ok(Acceptance::Accepted) => {
-                self.journal.submitted(inner)?;
+                self.record(self.journal.submitted(inner));
                 report.send_replace(Some(Ok(signed.hash)));
             }
             Ok(Acceptance::Unknown) => {}
@@ -436,9 +447,7 @@ impl Faucet {
                 } else {
                     (faucet.journal.forget(&deposit.inner), Err(ErrorCode::Unavailable))
                 };
-                if let Err(error) = saved {
-                    services::log!(SERVICE, "{error}");
-                }
+                faucet.record(saved);
                 if let Ok(mut waiting) = faucet.state.waiting.lock() {
                     waiting.remove(&deposit.inner);
                 }

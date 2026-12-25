@@ -22,6 +22,7 @@ const NEARLY_EMPTY_STROOPS: i64 = 20_000_000;
 const LOW_STROOPS: i64 = 15_000_000_000;
 const FRIENDBOT_STROOPS: i64 = 100_000_000_000;
 const CHUNK_LEAVES: u32 = 64;
+const EXPIRED_OFFSET: u64 = 1_000;
 const WAIT_LIMIT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(20);
 
@@ -296,6 +297,56 @@ async fn check_boundary(site: &Site, service: &Service) {
     assert_eq!(deposits_of(site, &inner).await, 1);
 }
 
+async fn check_locked_journal(site: &Site, setup: &Setup, service: &Service) {
+    let inner = random_digest();
+    let (before, start) = (sent(site).await, closed_count(site).await);
+    site.pause().await;
+    site.mock.run(|ledger| ledger.lost_replies = 1).await;
+    let url = service.url.clone();
+    let asked = tokio::spawn(async move { ask(&url, &inner).await });
+    wait_sent(site, before + 1).await;
+    let journal = rusqlite::Connection::open(&setup.journal_file).expect("journal opens");
+    journal.execute_batch("BEGIN IMMEDIATE").expect("journal is locked");
+    let started = Instant::now();
+    while !service.log().contains("deposit journal") {
+        assert!(started.elapsed() < WAIT_LIMIT, "the journal was not used");
+        tokio::time::sleep(POLL).await;
+    }
+    journal.execute_batch("ROLLBACK").expect("journal is unlocked");
+    let transaction = asked.await.expect("request ends").expect("the deposit is submitted");
+    assert_eq!(ask(&service.url, &inner).await, Ok(transaction));
+    site.resume().await;
+    wait_closed(site, start + 1).await;
+    assert_eq!(ask(&service.url, &inner).await, Ok(transaction));
+    assert_eq!(sent(site).await, before + 1, "a pending deposit was sent twice");
+    assert_eq!(deposits_of(site, &inner).await, 1);
+}
+
+async fn check_expiry(site: &Site, service: &Service) {
+    let inner = random_digest();
+    let (before, start) = (sent(site).await, closed_count(site).await);
+    site.pause().await;
+    let first = ask(&service.url, &inner).await.expect("the deposit is submitted");
+    assert_eq!(ask(&service.url, &inner).await, Ok(first));
+    assert_eq!(sent(site).await, before + 1);
+    site.mock
+        .run(|ledger| {
+            ledger.clock_offset = EXPIRED_OFFSET;
+            ledger.is_closing = true;
+        })
+        .await;
+    let started = Instant::now();
+    while ask(&service.url, &inner).await.is_ok() {
+        assert!(started.elapsed() < WAIT_LIMIT, "an expired deposit stayed submitted");
+        tokio::time::sleep(POLL).await;
+    }
+    assert_eq!(closed_count(site).await, start);
+    site.mock.run(|ledger| ledger.clock_offset = 0).await;
+    let second = paid(site, service, &inner).await;
+    assert_ne!(first, second);
+    assert_eq!(deposits_of(site, &inner).await, 1);
+}
+
 async fn check_trouble(site: &Site, setup: &Setup, service: Service) -> Service {
     let id = account(&service).await;
     let inner = random_digest();
@@ -305,6 +356,9 @@ async fn check_trouble(site: &Site, setup: &Setup, service: Service) -> Service 
     assert_eq!(sent(site).await, before + 1);
     site.mock.run(|ledger| ledger.busy_replies = 1).await;
     paid(site, &service, &random_digest()).await;
+
+    check_locked_journal(site, setup, &service).await;
+    check_expiry(site, &service).await;
 
     let inner = random_digest();
     let start = closed_count(site).await;
@@ -405,6 +459,9 @@ async fn check_limits(site: &Site) {
     let transaction = paid(site, &service, &inner).await;
     paid(site, &service, &random_digest()).await;
     refuses(&service).await;
+    site.mock.run(|ledger| ledger.is_down = true).await;
+    refuses(&service).await;
+    site.mock.run(|ledger| ledger.is_down = false).await;
     assert_eq!(ask(&service.url, &inner).await, Ok(transaction));
     service.kill().await;
 
