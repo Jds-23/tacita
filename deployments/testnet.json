@@ -8,9 +8,9 @@
     "https://soroban-rpc.testnet.stellar.gateway.fm",
     "https://rpc.ankr.com/stellar_testnet_soroban"
   ],
-  "pool": "CB45UEWLR7EHETDRQO7QUH666KEIEFISMRDRNVM4JKTHYQBF62NHQBYP",
-  "deployed_ledger": 6431118,
-  "verifier": "CAO3TZDKULIGWGBQF3AT5R2S6A26D3DUJLGPLTZEDYFBGV3QGY3EAFFH",
+  "pool": "CCUYE6M6OQIGCFRLHDSZQMMZRDET55UAXGO2GUYBX3SW7VK7TGZUI65F",
+  "deployed_ledger": 6438449,
+  "verifier": "CD4XH62TJ22H2QZJAO5HGHF5FNEFBG2OL3THR533S7HHBDFDNBMO7CS4",
   "adapter": "CDIIHQ2JAMME5WAWQBOD3GFPTKGUO6GAPEVEDFBJTKOYTQWUBIUYYEII",
   "admin": "GAPGFGDIRJHN46YLTJRPSJ543OXREHHSP4QRPFXVU5G4K7EJ6HUYNXOU",
   "soroswap": {
@@ -33,8 +33,8 @@
     }
   ],
   "wasm_hashes": {
-    "pool": "987f312975dc59ea4a116a7f8c61881bd641c264b3baac3dca8e7ba926096f7d",
-    "verifier": "267b940d7b3a991a1176efd290599c9a69c76640017e497cb0cb4a7d200ddc4f",
+    "pool": "38dbd23a13006ac12f48394c6f0d6239a094acbc288c98d08f4d334b1bd491f4",
+    "verifier": "5938e2d400773f46be9e26fe49e2ab654beb708326c55a0abef2a2036bdec953",
     "adapter": "398aff50e84afbf178d2104909bd49abf8e24f0ce64e102f8280220edc9ad738"
   }
 }
