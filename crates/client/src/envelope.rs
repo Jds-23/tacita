@@ -20,7 +20,7 @@ pub const ENVELOPE_BYTES: usize = ENCAPSULATION_BYTES + PLAINTEXT_BYTES + TAG_BY
 
 const TAG_BYTES: usize = 16;
 const VERSION: u8 = 1;
-const DOMAIN: &[u8; 14] = b"pqswap/note/v1";
+const DOMAIN: &[u8; 14] = b"tacita/note/v1";
 const INFO_BYTES: usize = DOMAIN.len() + HASH_BYTES + ADDRESS_BYTES;
 const ASSET_START: usize = 1;
 const VALUE_START: usize = ASSET_START + 4;
