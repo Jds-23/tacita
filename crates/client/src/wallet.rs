@@ -213,6 +213,12 @@ impl Wallet {
         self.prune_pending();
     }
 
+    pub fn restarted(&self) -> Self {
+        let mut wallet = Self::new(self.context, self.viewing.clone());
+        wallet.pending = self.pending.clone();
+        wallet
+    }
+
     pub fn reserve_notes(&mut self, nullifiers: &[Hex32], expiry_ledger: u32) {
         for nullifier in nullifiers {
             if self.by_nullifier.contains_key(&nullifier.0) && !self.is_pending(&nullifier.0) {

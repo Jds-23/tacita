@@ -90,6 +90,8 @@ enum Command {
     Address,
     #[command(about = "Download pool events and check them against the root on chain")]
     Sync,
+    #[command(about = "Forget the local chain copy and download everything again, from RPC where it still has it")]
+    Rescan,
     #[command(about = "Show balances")]
     Balance,
     #[command(about = "Move public tokens into the pool")]
@@ -221,6 +223,16 @@ fn run(command: Command, mut session: Session, deployment: &Deployment) -> Resul
             session.sync()?;
             let wallet = &session.wallet;
             println!("synced to ledger {}, {} leaves", wallet.ledger(), wallet.next_index());
+        }
+        Command::Rescan => {
+            session.rescan()?;
+            let wallet = &session.wallet;
+            println!(
+                "rescanned to ledger {}, {} leaves",
+                wallet.ledger(),
+                wallet.next_index()
+            );
+            print_balances(&session, deployment);
         }
         Command::Balance => {
             session.sync()?;

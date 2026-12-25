@@ -117,6 +117,13 @@ impl<'a> Session<'a> {
         self.save_pending()
     }
 
+    pub fn rescan(&mut self) -> Result<()> {
+        let mut wallet = self.wallet.restarted();
+        self.chain.sync(self.home, &mut wallet)?;
+        self.wallet = wallet;
+        self.save_pending()
+    }
+
     fn save_pending(&mut self) -> Result<()> {
         if self.vault.pending != *self.wallet.pending() {
             self.vault.pending = self.wallet.pending().clone();

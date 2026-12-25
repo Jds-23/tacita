@@ -40,6 +40,7 @@ pub enum Approval<'a> {
 
 pub struct Simulated {
     pub value: ScVal,
+    pub ledger: u32,
     raw: Value,
     transaction: Transaction,
 }
@@ -128,10 +129,6 @@ impl Rpc {
         Ok(answer["result"].take())
     }
 
-    pub fn latest_ledger(&self) -> Result<u32> {
-        number(&self.call("getLatestLedger", &json!({}))?, "sequence")
-    }
-
     fn sequence(&self, account: &[u8; 32]) -> Result<i64> {
         let key = LedgerKey::Account(LedgerKeyAccount {
             account_id: AccountId(PublicKey::PublicKeyTypeEd25519(Uint256(*account))),
@@ -146,8 +143,9 @@ impl Rpc {
         }
     }
 
-    pub fn view(&self, contract: &str, function: &str) -> Result<ScVal> {
-        Ok(self.simulate_from([0; 32], 1, contract, function, Vec::new())?.value)
+    pub fn view(&self, contract: &str, function: &str) -> Result<(ScVal, u32)> {
+        let simulated = self.simulate_from([0; 32], 1, contract, function, Vec::new())?;
+        Ok((simulated.value, simulated.ledger))
     }
 
     pub fn simulate(
@@ -200,6 +198,7 @@ impl Rpc {
             return Err(simulation_failure(function, error).into());
         }
         Ok(Simulated {
+            ledger: number(&raw, "latestLedger")?,
             value: ScVal::from_xdr_base64(text(&raw["results"][0], "xdr")?, limits())?,
             raw,
             transaction,

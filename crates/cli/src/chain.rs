@@ -290,16 +290,18 @@ impl<'a> Chain<'a> {
             if attempt > 0 {
                 sleep(SYNC_PAUSE);
             }
-            let ledger = self.rpc.latest_ledger()?.max(wallet.ledger());
-            let mut events = match &self.indexer {
-                Some(indexer) => indexed_events(indexer, wallet.next_index())?,
-                None => self.rpc_events(wallet.ledger().max(self.deployment.deployed_ledger))?,
-            };
-            events.retain(|event| event.first_leaf >= wallet.next_index() && event.ledger <= ledger);
+            let (next_index, first_ledger) = self.rpc.view(&self.deployment.pool, "next_index")?;
+            let (root, second_ledger) = self.rpc.view(&self.deployment.pool, "root")?;
+            let ledger = first_ledger.min(second_ledger);
+            if ledger < wallet.ledger() {
+                last_error = anyhow!("the RPC server is behind, at ledger {ledger}");
+                continue;
+            }
+            let next_index = as_u32(&next_index)?;
             let batch = Batch {
-                events,
-                next_index: as_u32(&self.rpc.view(&self.deployment.pool, "next_index")?)?,
-                root: as_digest(&self.rpc.view(&self.deployment.pool, "root")?)?,
+                events: self.events(wallet, next_index)?,
+                next_index,
+                root: as_digest(&root)?,
                 ledger,
             };
             match wallet.apply(&batch) {
@@ -315,9 +317,31 @@ impl<'a> Chain<'a> {
         Err(last_error.context(hint))
     }
 
+    fn events(&self, wallet: &Wallet, next_index: u32) -> Result<Vec<PoolEvent>> {
+        let is_needed = |event: &PoolEvent| (wallet.next_index()..next_index).contains(&event.first_leaf);
+        if wallet.next_index() >= next_index {
+            return Ok(Vec::new());
+        }
+        let mut recent = self.rpc_events(wallet.ledger().max(self.deployment.deployed_ledger))?;
+        recent.retain(is_needed);
+        let first = recent.first().map_or(next_index, |event| event.first_leaf);
+        let Some(indexer) = self.indexer.as_ref().filter(|_| first > wallet.next_index()) else {
+            return Ok(recent);
+        };
+        let mut events = indexed_events(indexer, wallet.next_index())?;
+        events.retain(|event| is_needed(event) && event.first_leaf < first);
+        eprintln!(
+            "RPC no longer has {} events. The indexer supplied them; it could hide payments or falsify spends.",
+            events.len()
+        );
+        events.extend(recent);
+        Ok(events)
+    }
+
     fn rpc_events(&self, from: u32) -> Result<Vec<PoolEvent>> {
         let health = self.rpc.call("getHealth", &json!({}))?;
-        let start = from.max(number(&health, "oldestLedger")? + 1);
+        let oldest = number(&health, "oldestLedger")?.saturating_add(1);
+        let start = from.min(number(&health, "latestLedger")?).max(oldest);
         let mut events = Vec::new();
         let filters = json!([{"type": "contract", "contractIds": [self.deployment.pool]}]);
         let mut request = json!({
