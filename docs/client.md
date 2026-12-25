@@ -1,6 +1,6 @@
 # Wallet and command line
 
-`crates/client` is the wallet, `crates/client-wasm` its browser package and `crates/cli` the `pqswap` command. The rules for payments and trust are in `SPEC.md`.
+`crates/client` is the wallet, `crates/client-wasm` its browser package and `crates/cli` the `tacita` command. The rules for payments and trust are in `SPEC.md`.
 
 ## Payments
 

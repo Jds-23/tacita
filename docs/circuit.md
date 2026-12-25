@@ -62,11 +62,11 @@ No selector is set on row 127, so the wraparound to row 0 constrains nothing. Th
 Plonky3 at `0d803737`, `p3-uni-stark` with `HidingFriPcs`:
 
 - Field KoalaBear (`p = 2^31 - 2^24 + 1`), challenges in its degree-5 extension (about 2^154.9).
-- Keccak-256 Merkle trees with 4-element salts, and a Keccak-256 transcript under the domain `pqswap/spend/v1/koalabear5/keccak256`.
+- Keccak-256 Merkle trees with 4-element salts, and a Keccak-256 transcript under the domain `tacita/spend/v1/koalabear5/keccak256`.
 - Blowup 2^8, 24 queries, arity 8 (two folds from 2^16 to 2^10), final polynomial of 4 coefficients.
 - Grinding of 10 bits before the batching challenge, 4 bits before each fold and 18 bits before the queries.
 - Zero knowledge: each column gets 128 random rows and 5 random codewords. Each proof opens each column at 34 points (2 out-of-domain points of 5 base coordinates, and 24 queries). The hiding budget is `2 * (24 + 5 * 2) = 68 <= 128`.
-- The prover derives its salt and mask seeds with HKDF-SHA256 over 32 fresh bytes of OS randomness, the witness and the public values, under the labels `pqswap/prover/v1/salt` and `pqswap/prover/v1/mask`. If OS randomness fails, it returns an error. No API accepts a seed.
+- The prover derives its salt and mask seeds with HKDF-SHA256 over 32 fresh bytes of OS randomness, the witness and the public values, under the labels `tacita/prover/v1/salt` and `tacita/prover/v1/mask`. If OS randomness fails, it returns an error. No API accepts a seed.
 
 The on-chain verifier (`contracts/verifier`) decodes a fixed-shape proof and runs the same checks as Plonky3's `verify_with_preprocessed`, with the shape fixed in code.
 

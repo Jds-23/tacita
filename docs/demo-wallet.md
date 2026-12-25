@@ -18,7 +18,7 @@ Pick one:
 
 ## Deposit
 
-1. Open the pqswap page, create a pqswap wallet and pick **Deposit**.
+1. Open the Tacita page, create a Tacita wallet and pick **Deposit**.
 2. Enter `20`, click **Connect Varial**, then **Connect** in the Varial window. It must say **Test Net**.
 3. Click **Review**, then **Sign in Varial**, then **Confirm** in the Varial window.
 4. Wait for **Deposited 20 XLM**. Now pick **Swap**.

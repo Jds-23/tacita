@@ -14,22 +14,22 @@ At startup the relayer sends one transaction from its own account when channel a
 
 | Variable | Default |
 |---|---|
-| `PQSWAP_DEPLOYMENT` | `deployments/testnet.json` |
-| `PQSWAP_RPC_URL` | `rpc_urls` of the deployment; one or more URLs in order of preference, separated by spaces |
-| `PQSWAP_INDEXER_LISTEN` | `127.0.0.1:8701` |
-| `PQSWAP_INDEXER_DATABASE` | `.services/indexer.sqlite`; the script adds the pool address to the name |
-| `PQSWAP_INDEXER_POLL_MS` | `2500` |
-| `PQSWAP_RELAYER_LISTEN` | `127.0.0.1:8702` |
-| `PQSWAP_RELAYER_POLICY` | `scripts/relayer-policy.json` |
-| `PQSWAP_RELAYER_SECRET_FILE` | `.services/relayer.secret` |
-| `PQSWAP_RELAYER_SECRET` | unset; replaces the file |
-| `PQSWAP_RELAYER_JOURNAL` | `.services/submissions.sqlite` |
-| `PQSWAP_RELAYER_SPONSOR_FILE` | `.services/sponsor.json` |
-| `PQSWAP_FAUCET_LISTEN` | `127.0.0.1:8703` |
-| `PQSWAP_FAUCET_POLICY` | `scripts/faucet-policy.json` |
-| `PQSWAP_FAUCET_SECRET_FILE` | `.services/faucet.secret` |
-| `PQSWAP_FAUCET_JOURNAL` | `.services/deposits-<pool address>.sqlite` |
-| `PQSWAP_FRIENDBOT_URL` | `https://friendbot.stellar.org` |
+| `TACITA_DEPLOYMENT` | `deployments/testnet.json` |
+| `TACITA_RPC_URL` | `rpc_urls` of the deployment; one or more URLs in order of preference, separated by spaces |
+| `TACITA_INDEXER_LISTEN` | `127.0.0.1:8701` |
+| `TACITA_INDEXER_DATABASE` | `.services/indexer.sqlite`; the script adds the pool address to the name |
+| `TACITA_INDEXER_POLL_MS` | `2500` |
+| `TACITA_RELAYER_LISTEN` | `127.0.0.1:8702` |
+| `TACITA_RELAYER_POLICY` | `scripts/relayer-policy.json` |
+| `TACITA_RELAYER_SECRET_FILE` | `.services/relayer.secret` |
+| `TACITA_RELAYER_SECRET` | unset; replaces the file |
+| `TACITA_RELAYER_JOURNAL` | `.services/submissions.sqlite` |
+| `TACITA_RELAYER_SPONSOR_FILE` | `.services/sponsor.json` |
+| `TACITA_FAUCET_LISTEN` | `127.0.0.1:8703` |
+| `TACITA_FAUCET_POLICY` | `scripts/faucet-policy.json` |
+| `TACITA_FAUCET_SECRET_FILE` | `.services/faucet.secret` |
+| `TACITA_FAUCET_JOURNAL` | `.services/deposits-<pool address>.sqlite` |
+| `TACITA_FRIENDBOT_URL` | `https://friendbot.stellar.org` |
 
 No service speaks TLS. Behind a proxy, limit clients in the proxy: the relayer and the faucet see only the proxy's address.
 
