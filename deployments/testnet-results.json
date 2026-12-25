@@ -1,0 +1,412 @@
+[
+  {
+    "measured": {
+      "declared_instructions": 9974393,
+      "disk_read_bytes": 144,
+      "envelope_bytes": 1384,
+      "fee_charged": 3925290,
+      "fees": {
+        "non_refundable": 20125,
+        "refundable_with_rent": 3905065,
+        "rent": 3903815
+      },
+      "hash": "9278e484b4d8094d80152a33af739e7e4d1333901248861ea72cac1469e0ce6c",
+      "ledger": 6438474,
+      "metrics": {
+        "cpu_insn": 9518604,
+        "emit_event": 2,
+        "emit_event_byte": 512,
+        "invoke_time_nsecs": 8966647,
+        "ledger_read_byte": 144,
+        "ledger_write_byte": 12200,
+        "max_emit_event_byte": 316,
+        "max_rw_code_byte": 0,
+        "max_rw_data_byte": 9440,
+        "max_rw_key_byte": 116,
+        "mem_byte": 1430035,
+        "read_code_byte": 0,
+        "read_data_byte": 144,
+        "read_entry": 10,
+        "read_key_byte": 40,
+        "write_code_byte": 0,
+        "write_data_byte": 12200,
+        "write_entry": 6,
+        "write_key_byte": 0
+      },
+      "read_only_entries": 4,
+      "read_write_entries": 6,
+      "successful": true,
+      "write_bytes": 12200
+    },
+    "step": "deposit"
+  },
+  {
+    "measured": {
+      "declared_instructions": 10140507,
+      "disk_read_bytes": 144,
+      "envelope_bytes": 1384,
+      "fee_charged": 249463,
+      "fees": {
+        "non_refundable": 20175,
+        "refundable_with_rent": 229188,
+        "rent": 227938
+      },
+      "hash": "c210f0cd256b3854b3bb9c2b7c87346d3465e8c634f798a352d87f695b79261a",
+      "ledger": 6438477,
+      "metrics": {
+        "cpu_insn": 9666645,
+        "emit_event": 2,
+        "emit_event_byte": 512,
+        "invoke_time_nsecs": 9423134,
+        "ledger_read_byte": 144,
+        "ledger_write_byte": 12200,
+        "max_emit_event_byte": 316,
+        "max_rw_code_byte": 0,
+        "max_rw_data_byte": 9440,
+        "max_rw_key_byte": 116,
+        "mem_byte": 1446875,
+        "read_code_byte": 0,
+        "read_data_byte": 144,
+        "read_entry": 10,
+        "read_key_byte": 40,
+        "write_code_byte": 0,
+        "write_data_byte": 12200,
+        "write_entry": 6,
+        "write_key_byte": 0
+      },
+      "read_only_entries": 4,
+      "read_write_entries": 6,
+      "successful": true,
+      "write_bytes": 12200
+    },
+    "step": "deposit"
+  },
+  {
+    "measured": {
+      "declared_instructions": 239384455,
+      "disk_read_bytes": 0,
+      "envelope_bytes": 87080,
+      "fee_charged": 1180462,
+      "fees": {
+        "non_refundable": 274893,
+        "refundable_with_rent": 905469,
+        "rent": 898418
+      },
+      "hash": "9f089914692c4f49f2fdc86681e1cf6219861d132a190a30ba1042e8e3d80de4",
+      "ledger": 6438481,
+      "metrics": {
+        "cpu_insn": 230109198,
+        "emit_event": 1,
+        "emit_event_byte": 2888,
+        "invoke_time_nsecs": 143785853,
+        "ledger_read_byte": 0,
+        "ledger_write_byte": 12124,
+        "max_emit_event_byte": 2880,
+        "max_rw_code_byte": 0,
+        "max_rw_data_byte": 9440,
+        "max_rw_key_byte": 116,
+        "mem_byte": 4168369,
+        "read_code_byte": 0,
+        "read_data_byte": 0,
+        "read_entry": 10,
+        "read_key_byte": 0,
+        "write_code_byte": 0,
+        "write_data_byte": 12124,
+        "write_entry": 6,
+        "write_key_byte": 0
+      },
+      "proof_bytes": 82998,
+      "read_only_entries": 4,
+      "read_write_entries": 6,
+      "successful": true,
+      "write_bytes": 12124
+    },
+    "step": "transfer"
+  },
+  {
+    "measured": {
+      "refused_in_simulation": 12
+    },
+    "step": "replayed transfer"
+  },
+  {
+    "measured": {
+      "refused_in_simulation": 15
+    },
+    "step": "withdrawal with another recipient"
+  },
+  {
+    "measured": {
+      "declared_instructions": 239438779,
+      "disk_read_bytes": 288,
+      "envelope_bytes": 84732,
+      "fee_charged": 1177407,
+      "fees": {
+        "non_refundable": 276681,
+        "refundable_with_rent": 900626,
+        "rent": 898418
+      },
+      "hash": "dd0657486264b5d0fb50e57550c46ba95647dbaa5b4008fb9394bd0dc7fdf3c2",
+      "ledger": 6438485,
+      "metrics": {
+        "cpu_insn": 230070190,
+        "emit_event": 3,
+        "emit_event_byte": 904,
+        "invoke_time_nsecs": 153224026,
+        "ledger_read_byte": 288,
+        "ledger_write_byte": 12744,
+        "max_emit_event_byte": 520,
+        "max_rw_code_byte": 0,
+        "max_rw_data_byte": 9440,
+        "max_rw_key_byte": 116,
+        "mem_byte": 4172628,
+        "read_code_byte": 0,
+        "read_data_byte": 288,
+        "read_entry": 16,
+        "read_key_byte": 80,
+        "write_code_byte": 0,
+        "write_data_byte": 12744,
+        "write_entry": 10,
+        "write_key_byte": 0
+      },
+      "proof_bytes": 82678,
+      "read_only_entries": 6,
+      "read_write_entries": 10,
+      "successful": true,
+      "write_bytes": 12744
+    },
+    "step": "withdraw"
+  },
+  {
+    "measured": {
+      "refused_in_simulation": 15
+    },
+    "step": "copied swap proof with another bought note"
+  },
+  {
+    "measured": {
+      "refused_in_simulation": 23
+    },
+    "step": "copied swap proof with another adapter"
+  },
+  {
+    "measured": {
+      "refused_in_simulation": 25
+    },
+    "step": "copied swap proof with another bought asset"
+  },
+  {
+    "measured": {
+      "refused_in_simulation": 15
+    },
+    "step": "copied swap proof with another minimum output"
+  },
+  {
+    "measured": {
+      "refused_in_simulation": 15
+    },
+    "step": "copied swap proof with another route"
+  },
+  {
+    "measured": {
+      "refused_in_simulation": 15
+    },
+    "step": "copied swap proof with another relayer"
+  },
+  {
+    "measured": {
+      "refused_in_simulation": 15
+    },
+    "step": "copied swap proof with another fee"
+  },
+  {
+    "measured": {
+      "refused_in_simulation": 15
+    },
+    "step": "copied swap proof with another expiry"
+  },
+  {
+    "measured": {
+      "refused_in_simulation": 15
+    },
+    "step": "copied swap proof with the attacker's note and relayer"
+  },
+  {
+    "measured": {
+      "refused_in_simulation": 15
+    },
+    "step": "swap proof used to withdraw"
+  },
+  {
+    "measured": {
+      "declared_instructions": 243932923,
+      "disk_read_bytes": 288,
+      "envelope_bytes": 85028,
+      "fee_charged": 286955,
+      "fees": {
+        "non_refundable": 286855,
+        "refundable_with_rent": 0,
+        "rent": 0
+      },
+      "hash": "8d1d1abc9a93060e3a4cf8b09c998187b3e8ea594f48df5b93c951beb0c395ac",
+      "ledger": 6438492,
+      "metrics": {
+        "cpu_insn": 45674061,
+        "emit_event": 0,
+        "emit_event_byte": 0,
+        "invoke_time_nsecs": 25914914,
+        "ledger_read_byte": 288,
+        "ledger_write_byte": 0,
+        "max_emit_event_byte": 0,
+        "max_rw_code_byte": 0,
+        "max_rw_data_byte": 144,
+        "max_rw_key_byte": 40,
+        "mem_byte": 3623509,
+        "read_code_byte": 0,
+        "read_data_byte": 288,
+        "read_entry": 31,
+        "read_key_byte": 80,
+        "write_code_byte": 0,
+        "write_data_byte": 0,
+        "write_entry": 0,
+        "write_key_byte": 0
+      },
+      "read_only_entries": 15,
+      "read_write_entries": 16,
+      "successful": false,
+      "write_bytes": 14340
+    },
+    "step": "submitted swap with a substituted bought note"
+  },
+  {
+    "measured": {
+      "declared_instructions": 243932923,
+      "disk_read_bytes": 288,
+      "envelope_bytes": 85028,
+      "fee_charged": 1286092,
+      "fees": {
+        "non_refundable": 286855,
+        "refundable_with_rent": 999137,
+        "rent": 993023
+      },
+      "hash": "aa632235691813a8d343171431430b7547b083801eba6c38c012074054f678ec",
+      "ledger": 6438494,
+      "metrics": {
+        "cpu_insn": 234092263,
+        "emit_event": 9,
+        "emit_event_byte": 2504,
+        "invoke_time_nsecs": 147849637,
+        "ledger_read_byte": 288,
+        "ledger_write_byte": 14340,
+        "max_emit_event_byte": 640,
+        "max_rw_code_byte": 0,
+        "max_rw_data_byte": 9440,
+        "max_rw_key_byte": 116,
+        "mem_byte": 6803028,
+        "read_code_byte": 0,
+        "read_data_byte": 288,
+        "read_entry": 31,
+        "read_key_byte": 80,
+        "write_code_byte": 0,
+        "write_data_byte": 14340,
+        "write_entry": 16,
+        "write_key_byte": 0
+      },
+      "proof_bytes": 81622,
+      "read_only_entries": 15,
+      "read_write_entries": 16,
+      "successful": true,
+      "write_bytes": 14340
+    },
+    "step": "swap"
+  },
+  {
+    "measured": {
+      "refused_in_simulation": 12
+    },
+    "step": "replayed swap"
+  },
+  {
+    "measured": {
+      "declared_instructions": 2479371,
+      "disk_read_bytes": 268,
+      "envelope_bytes": 1508,
+      "fee_charged": 16316,
+      "fees": {
+        "non_refundable": 13022,
+        "refundable_with_rent": 3194,
+        "rent": 0
+      },
+      "hash": "6d13369d7bb27f26de32da1fa000878eb1ca2c05cfc33238972e3c8251310d53",
+      "ledger": 6438498,
+      "metrics": {
+        "cpu_insn": 2333887,
+        "emit_event": 5,
+        "emit_event_byte": 1308,
+        "invoke_time_nsecs": 1194294,
+        "ledger_read_byte": 268,
+        "ledger_write_byte": 1228,
+        "max_emit_event_byte": 328,
+        "max_rw_code_byte": 0,
+        "max_rw_data_byte": 512,
+        "max_rw_key_byte": 112,
+        "mem_byte": 2771424,
+        "read_code_byte": 0,
+        "read_data_byte": 268,
+        "read_entry": 10,
+        "read_key_byte": 132,
+        "write_code_byte": 0,
+        "write_data_byte": 1228,
+        "write_entry": 5,
+        "write_key_byte": 0
+      },
+      "read_only_entries": 5,
+      "read_write_entries": 5,
+      "successful": true,
+      "write_bytes": 1228
+    },
+    "step": "unrelated trade on the same pair"
+  },
+  {
+    "measured": {
+      "declared_instructions": 243916170,
+      "disk_read_bytes": 144,
+      "envelope_bytes": 85308,
+      "fee_charged": 1191280,
+      "fees": {
+        "non_refundable": 286648,
+        "refundable_with_rent": 904532,
+        "rent": 898418
+      },
+      "hash": "e5fe5c193bd7941f6df514fa25240744ee1ab324828d693669b76494026dd4fe",
+      "ledger": 6438499,
+      "metrics": {
+        "cpu_insn": 234085069,
+        "emit_event": 9,
+        "emit_event_byte": 2504,
+        "invoke_time_nsecs": 144987623,
+        "ledger_read_byte": 144,
+        "ledger_write_byte": 14340,
+        "max_emit_event_byte": 640,
+        "max_rw_code_byte": 0,
+        "max_rw_data_byte": 9440,
+        "max_rw_key_byte": 116,
+        "mem_byte": 6804478,
+        "read_code_byte": 0,
+        "read_data_byte": 144,
+        "read_entry": 30,
+        "read_key_byte": 40,
+        "write_code_byte": 0,
+        "write_data_byte": 14340,
+        "write_entry": 16,
+        "write_key_byte": 0
+      },
+      "read_only_entries": 14,
+      "read_write_entries": 16,
+      "simulated_output": 37431317,
+      "successful": true,
+      "write_bytes": 14340
+    },
+    "step": "swap simulated before the price moved"
+  }
+]
