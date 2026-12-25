@@ -1,0 +1,145 @@
+import assert from "node:assert/strict";
+import { mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { chromium } from "playwright-core";
+import * as flows from "./flows.mjs";
+
+const ROOT = new URL("../../..", import.meta.url).pathname;
+const SCREENSHOTS = join(ROOT, "target/live-screenshots");
+const HORIZON = "https://horizon-testnet.stellar.org";
+const VIEWPORT = { width: 1280, height: 1080 };
+const LAND_TIMEOUT = 120_000;
+const LOOKUP_ATTEMPTS = 20;
+const LOOKUP_PAUSE = 1_500;
+const SEED_PATTERN = /pqseed1[a-z0-9]+/g;
+const MEMO = "lunch";
+
+const required = (name) => {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is not set`);
+  return value;
+};
+
+const url = process.env.WEB_LIVE_URL ?? "http://127.0.0.1:4173/";
+const seed = readFileSync(required("WEB_LIVE_SEED_FILE"), "utf8").trim();
+const payee = required("WEB_LIVE_PAYEE");
+const swapAmount = process.env.WEB_LIVE_SWAP ?? "5";
+const sendAmount = process.env.WEB_LIVE_SEND ?? "2";
+const withdrawAmount = process.env.WEB_LIVE_WITHDRAW ?? "3";
+const deployment = JSON.parse(readFileSync(join(ROOT, "deployments/testnet.json"), "utf8"));
+
+const seconds = (start) => `${((performance.now() - start) / 1_000).toFixed(1)} s`;
+const capture = async (page, name) =>
+  page.screenshot({ path: join(SCREENSHOTS, `${name}.png`), fullPage: !(await page.getByRole("dialog").isVisible()) });
+
+async function openPage(browser) {
+  const context = await browser.newContext({ viewport: VIEWPORT, acceptDownloads: true });
+  const page = await context.newPage();
+  page.on("pageerror", (error) => console.error(`page error: ${error}`));
+  page.on("console", (message) => message.type() === "error" && console.error(`console: ${message.text()}`));
+  await page.goto(url);
+  return page;
+}
+
+async function onChain(hash) {
+  for (let attempt = 0; attempt < LOOKUP_ATTEMPTS; attempt += 1) {
+    const [horizon, rpc] = await Promise.all([
+      fetch(`${HORIZON}/transactions/${hash}`).then((response) => (response.ok ? response.json() : undefined)),
+      fetch(deployment.rpc_url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getTransaction", params: { hash } }),
+      }).then((response) => response.json()),
+    ]);
+    if (horizon && rpc.result?.status !== "NOT_FOUND") {
+      assert.equal(horizon.successful, true, `${hash} failed according to Horizon`);
+      assert.equal(rpc.result.status, "SUCCESS", `${hash} failed according to Stellar RPC`);
+      return horizon;
+    }
+    await new Promise((resolve) => setTimeout(resolve, LOOKUP_PAUSE));
+  }
+  throw new Error(`${hash} was not found on Horizon and Stellar RPC`);
+}
+
+async function spend(page, name, action, outcome) {
+  const planned = performance.now();
+  const dialog = await flows.review(page);
+  const button = dialog.getByRole("button", { name: action });
+  await button.waitFor({ timeout: LAND_TIMEOUT });
+  const reviewed = seconds(planned);
+  await capture(page, `${name}-review`);
+  const start = performance.now();
+  await button.click();
+  await dialog.locator('.steps li[data-state="now"]', { hasText: "Submitted" }).waitFor({ timeout: LAND_TIMEOUT });
+  const submitted = seconds(start);
+  await capture(page, `${name}-submitted`);
+  await dialog.getByRole("heading", { name: outcome }).waitFor({ timeout: LAND_TIMEOUT });
+  const confirmed = seconds(start);
+  await capture(page, `${name}-confirmed`);
+  const text = await dialog.innerText();
+  const hash = /\/tx\/([0-9a-f]{64})/.exec(await dialog.locator('.review-side a[href*="/tx/"]').getAttribute("href"))[1];
+  const proof = /[\d.]+ kB, made here in \d+ ms/.exec(text)[0];
+  const record = await onChain(hash);
+  console.log(`ok ${name} ${hash}`);
+  console.log(`   ledger ${record.ledger}, proof ${proof}, review ready after ${reviewed}, submitted after ${submitted}, confirmed after ${confirmed}`);
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await dialog.waitFor({ state: "detached" });
+  return start;
+}
+
+async function run(browser) {
+  const opened = performance.now();
+  const alice = await openPage(browser);
+  await flows.restoreWallet(alice, seed);
+  await alice.locator(".balances").waitFor();
+  const before = { XLM: await flows.balance(alice, "XLM"), TUSDC: await flows.balance(alice, "TUSDC") };
+  console.log(`ok wallet restored and synced after ${seconds(opened)}: ${before.XLM} XLM, ${before.TUSDC} TUSDC`);
+  await capture(alice, "wallet");
+
+  await flows.quoteSwap(alice, swapAmount);
+  await capture(alice, "swap-form");
+  await spend(alice, "swap", "Prove and swap", /^You bought/);
+  const bought = (await flows.balance(alice, "TUSDC")) - before.TUSDC;
+  assert.ok(bought > 0, "the swap added no TUSDC");
+  await capture(alice, "wallet-after-swap");
+
+  const bob = await openPage(browser);
+  await flows.createWallet(bob);
+  const [download] = await Promise.all([bob.waitForEvent("download"), bob.getByRole("button", { name: "Save as file" }).click()]);
+  const address = readFileSync(await download.path(), "utf8");
+  await flows.pick(alice, "Send");
+  await flows.amount(alice, sendAmount);
+  await alice.getByLabel("Recipient's private address").fill(address);
+  await alice.getByLabel("Memo, only the recipient can read it").fill(MEMO);
+  await alice.locator(".identity").waitFor();
+  const start = await spend(alice, "transfer", "Prove and send", /^Sent/);
+  await bob.getByText(`Received ${sendAmount} XLM`).waitFor({ timeout: LAND_TIMEOUT });
+  await bob.getByText(`Memo: ${MEMO}`).waitFor();
+  assert.equal(await flows.balance(bob, "XLM"), Number(sendAmount));
+  console.log(`ok the second wallet shows ${sendAmount} XLM ${seconds(start)} after the sender clicked`);
+  await capture(bob, "transfer-received");
+
+  await flows.pick(alice, "Withdraw");
+  await flows.amount(alice, withdrawAmount);
+  await alice.getByLabel("To Stellar account").fill(payee);
+  await spend(alice, "withdraw", "Prove and withdraw", /^Withdrawn/);
+  await capture(alice, "wallet-after-withdraw");
+  await alice.getByRole("radio", { name: "What everyone sees" }).check();
+  await capture(alice, "public-record");
+  console.log(`ok final balance ${await flows.balance(alice, "XLM")} XLM, ${await flows.balance(alice, "TUSDC")} TUSDC, screenshots in ${SCREENSHOTS}`);
+}
+
+mkdirSync(SCREENSHOTS, { recursive: true });
+const browser = await chromium.launch({ channel: "chrome", headless: true });
+try {
+  await run(browser);
+} catch (error) {
+  const pages = browser.contexts().flatMap((context) => context.pages());
+  for (const [index, page] of pages.entries()) {
+    if (await page.locator(".balances").isVisible()) await capture(page, `failure-${index}`);
+  }
+  console.error(String(error?.stack ?? error).replace(SEED_PATTERN, "[seed]"));
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+}

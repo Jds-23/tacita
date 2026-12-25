@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+: "${WEB_LIVE_SEED_FILE:?a file with the seed of a funded wallet}"
+: "${WEB_LIVE_PAYEE:?the Stellar address that receives the withdrawal}"
+export WEB_LIVE_URL="${WEB_LIVE_URL:-http://127.0.0.1:4173/}"
+if ! curl --silent --fail --max-time 5 --output /dev/null "$WEB_LIVE_URL"; then
+  echo "no web app at $WEB_LIVE_URL, start scripts/demo first" >&2
+  exit 1
+fi
+node packages/web/check/live.mjs
