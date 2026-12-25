@@ -19,7 +19,7 @@ pub const EXTENSION_DEGREE: usize = 5;
 pub const RANDOM_CODEWORDS: usize = 5;
 pub const TREE_ARITY: usize = 2;
 pub const CAP_HEIGHT: usize = 0;
-pub const TRANSCRIPT_DOMAIN: &[u8] = b"pqswap/spend/v1/koalabear5/keccak256";
+pub const TRANSCRIPT_DOMAIN: &[u8] = b"tacita/spend/v1/koalabear5/keccak256";
 
 const _: () = assert!(SPEND_PARAMETERS.queries > 0 && SPEND_PARAMETERS.log_blowup > 0);
 const _: () = assert!(RANDOM_CODEWORDS >= EXTENSION_DEGREE);

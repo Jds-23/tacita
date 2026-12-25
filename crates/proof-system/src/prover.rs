@@ -18,8 +18,8 @@ use crate::wire::encode;
 const ENTROPY_BYTES: usize = 32;
 const SEED_BYTES: usize = 32;
 const POOL_DEPOSIT: u64 = 0;
-const SALT_LABEL: &[u8] = b"pqswap/prover/v1/salt";
-const MASK_LABEL: &[u8] = b"pqswap/prover/v1/mask";
+const SALT_LABEL: &[u8] = b"tacita/prover/v1/salt";
+const MASK_LABEL: &[u8] = b"tacita/prover/v1/mask";
 
 type Seed = Zeroizing<[u8; SEED_BYTES]>;
 

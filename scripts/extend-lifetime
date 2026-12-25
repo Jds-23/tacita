@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 NETWORK=testnet
-SOURCE=pqswap-admin
+SOURCE=tacita-admin
 DEPLOYMENT=deployments/testnet.json
 LEDGERS=2073600
 
