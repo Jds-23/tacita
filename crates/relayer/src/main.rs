@@ -192,8 +192,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let listen: SocketAddr = setting("PQSWAP_RELAYER_LISTEN", DEFAULT_LISTEN).parse()?;
     let sponsor = PathBuf::from(setting("PQSWAP_RELAYER_SPONSOR_FILE", DEFAULT_SPONSOR));
     let journal = PathBuf::from(setting("PQSWAP_RELAYER_JOURNAL", DEFAULT_JOURNAL));
-    let rpc = Rpc::new(&setting("PQSWAP_RPC_URL", &deployment.rpc_url))?;
-    rpc.require_network(&deployment.network_passphrase).await?;
+    let replacement = std::env::var("PQSWAP_RPC_URL").ok();
+    let urls = deployment.rpc_servers(replacement.as_deref());
+    let rpc = Rpc::new(SERVICE, &urls, &deployment.network_passphrase)?;
+    rpc.pin().await?;
     let channels = policy.channels;
     let relayer = Arc::new(Relayer {
         pool: deployment.pool.parse().map_err(|_| "pool address is invalid")?,

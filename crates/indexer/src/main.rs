@@ -211,8 +211,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let database = PathBuf::from(setting("PQSWAP_INDEXER_DATABASE", DEFAULT_DATABASE));
     let period: u64 = setting("PQSWAP_INDEXER_POLL_MS", &DEFAULT_POLL_MILLISECONDS.to_string()).parse()?;
     let context = deployment.context()?;
-    let rpc = Rpc::new(&setting("PQSWAP_RPC_URL", &deployment.rpc_url))?;
-    rpc.require_network(&deployment.network_passphrase).await?;
+    let replacement = std::env::var("PQSWAP_RPC_URL").ok();
+    let urls = deployment.rpc_servers(replacement.as_deref());
+    let rpc = Rpc::new(SERVICE, &urls, &deployment.network_passphrase)?;
+    rpc.pin().await?;
     let writer = Store::open(&database)?;
     let contents = writer.load(&deployment.pool, deployment.deployed_ledger)?;
     let source = Source {

@@ -54,6 +54,7 @@ impl From<BuildError> for FundingError {
 pub struct Channel {
     pub account: Account,
     pub sequence: Option<i64>,
+    pub used: i64,
 }
 
 pub struct Channels {
@@ -73,6 +74,7 @@ impl Channels {
             .map(|index| Channel {
                 account: relayer.channel(index),
                 sequence: None,
+                used: 0,
             })
             .collect();
         Self {

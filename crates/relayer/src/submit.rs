@@ -7,7 +7,7 @@ use api::ErrorCode;
 use api::encoding::Hex32;
 use api::pool::SpendCall;
 use approval::approval;
-use services::chain::{CHUNK_LEAVES, read_tree};
+use services::chain::{CHUNK_LEAVES, simulate_with_tree};
 use services::rpc::{Rpc, RpcError, Simulation, decode_xdr, encode_xdr};
 use services::xdr::{InvokeContractArgs, LedgerKey, ScAddress, SorobanAuthorizationEntry, SorobanTransactionData};
 use sha2::{Digest as _, Sha256};
@@ -28,6 +28,8 @@ use crate::transaction::{
 
 const SEQUENCE_ATTEMPTS: usize = 2;
 const CHAIN_ATTEMPTS: usize = 3;
+const CATCH_UP_ATTEMPTS: usize = 12;
+const CATCH_UP_DELAY: Duration = Duration::from_millis(1500);
 const ANSWER_WINDOW: Duration = Duration::from_secs(50);
 const LEAVES_PER_SPEND: u32 = 3;
 const STALE_SEQUENCE: &str = "TxBadSeq";
@@ -299,6 +301,7 @@ impl Relayer {
                 Finality::Succeeded | Finality::Failed(_) => channel.sequence.map(|sequence| sequence + 1),
                 Finality::Expired => None,
             };
+            channel.used = channel.used.max(channel.sequence.unwrap_or(0));
             services::log!(
                 crate::SERVICE,
                 "{} {finality:?} fee_limit {} accepted_ms {} final_ms {}",
@@ -401,16 +404,23 @@ impl Relayer {
     }
 
     async fn next_sequence(&self, channel: &mut Channel) -> Result<i64, Failure> {
-        let current = match channel.sequence {
-            Some(sequence) => sequence,
-            None => {
-                let accounts = read_accounts(&self.rpc, &[channel.account.id()]).await?;
-                let account = accounts.into_iter().flatten().next().ok_or(Failure::Rpc)?;
-                channel.sequence = Some(account.seq_num.0);
-                account.seq_num.0
+        if channel.sequence.is_none() {
+            channel.sequence = Some(self.read_sequence(channel).await?);
+        }
+        let next = channel.sequence.and_then(|sequence| sequence.checked_add(1));
+        next.ok_or(Failure::Encoding)
+    }
+
+    async fn read_sequence(&self, channel: &Channel) -> Result<i64, Failure> {
+        for _ in 0..CATCH_UP_ATTEMPTS {
+            let accounts = read_accounts(&self.rpc, &[channel.account.id()]).await?;
+            let account = accounts.into_iter().flatten().next().ok_or(Failure::Rpc)?;
+            if account.seq_num.0 >= channel.used {
+                return Ok(account.seq_num.0);
             }
-        };
-        current.checked_add(1).ok_or(Failure::Encoding)
+            tokio::time::sleep(CATCH_UP_DELAY).await;
+        }
+        Err(Failure::Rpc)
     }
 
     async fn price(
@@ -429,10 +439,10 @@ impl Relayer {
         };
         let probe = unsigned(build(&channel.account.id(), body, now() + LIFETIME_SECONDS)?);
         let encoded = encode_xdr(&probe)?;
-        let (simulation, tree) = tokio::join!(self.rpc.simulate(&encoded), read_tree(&self.rpc, &self.pool));
-        let mut data = accepted_simulation(&simulation?, &approved.authorization)?;
+        let (simulation, tree) = simulate_with_tree(&self.rpc, &self.pool, &encoded).await?;
+        let mut data = accepted_simulation(&simulation, &approved.authorization)?;
         allow_other_insertions(&mut data)?;
-        let next_index = tree?.next_index;
+        let next_index = tree.next_index;
         let in_flight = u32::from(self.rules.policy.channels) * LEAVES_PER_SPEND;
         if next_index % CHUNK_LEAVES + in_flight >= CHUNK_LEAVES {
             reserve_chunk(&mut data, &self.pool, next_index / CHUNK_LEAVES + 1)?;

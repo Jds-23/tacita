@@ -1,5 +1,7 @@
 use core::fmt;
+use core::time::Duration;
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use api::pool::PoolEvent;
 use client::tree::Tree;
@@ -13,6 +15,8 @@ use spec::note::encode_digest;
 use crate::store::{Contents, Store, StoreError};
 
 const MAXIMUM_PAGES: usize = 10_000;
+const MAXIMUM_SCAN_LEDGERS: u32 = 1000 * LEDGERS_PER_SCAN;
+const HISTORY_PATIENCE: Duration = Duration::from_secs(600);
 
 #[derive(Debug)]
 pub enum SyncError {
@@ -22,6 +26,7 @@ pub enum SyncError {
     MissingEvent { expected: usize, found: u32 },
     ConflictingEvent { first_leaf: u32 },
     Behind,
+    HistoryUnreachable,
     RootMismatch { first_difference: Option<usize> },
 }
 
@@ -36,6 +41,9 @@ impl fmt::Display for SyncError {
             }
             Self::ConflictingEvent { first_leaf } => write!(formatter, "event at leaf {first_leaf} conflicts"),
             Self::Behind => formatter.write_str("RPC has not indexed the ledger yet"),
+            Self::HistoryUnreachable => {
+                formatter.write_str("events are missing, waiting for the RPC servers that do not answer")
+            }
             Self::RootMismatch {
                 first_difference: Some(leaf),
             } => write!(formatter, "root differs from the chain, first at leaf {leaf}"),
@@ -45,6 +53,18 @@ impl fmt::Display for SyncError {
 }
 
 impl std::error::Error for SyncError {}
+
+impl SyncError {
+    fn blames_server(&self) -> bool {
+        match self {
+            Self::Rpc(error) => error.is_server_fault(),
+            Self::Event(_) | Self::MissingEvent { .. } | Self::ConflictingEvent { .. } | Self::RootMismatch { .. } => {
+                true
+            }
+            Self::Store(_) | Self::Behind | Self::HistoryUnreachable => false,
+        }
+    }
+}
 
 impl From<RpcError> for SyncError {
     fn from(error: RpcError) -> Self {
@@ -79,10 +99,12 @@ pub struct Source {
 }
 
 pub struct Indexer {
+    servers: Rpc,
     source: Source,
     store: Store,
     tree: Tree,
     ledger: u32,
+    history_missing_since: Option<Instant>,
 }
 
 impl Source {
@@ -145,10 +167,12 @@ impl Indexer {
             tree.append(&contents.leaves).map_err(|_| StoreError::Corrupted)?;
         }
         Ok(Self {
+            servers: source.rpc.clone(),
             source,
             store,
             tree,
             ledger: contents.ledger,
+            history_missing_since: None,
         })
     }
 
@@ -157,10 +181,39 @@ impl Indexer {
     }
 
     pub async fn advance(&mut self) -> Result<Progress, SyncError> {
+        let mut failure = None;
+        for _ in 0..self.servers.servers() {
+            self.source.rpc = match self.servers.pin().await {
+                Ok(server) => server,
+                Err(error) => return Err(failure.unwrap_or(error.into())),
+            };
+            match self.advance_on_server().await {
+                Err(error) if error.blames_server() => {
+                    self.source.rpc.distrust();
+                    failure = match (failure, error) {
+                        (Some(mismatch), SyncError::Rpc(_)) => Some(mismatch),
+                        (_, error) => Some(error),
+                    };
+                }
+                answer => return answer,
+            }
+        }
+        Err(failure.unwrap_or(RpcError::NoServer.into()))
+    }
+
+    async fn read_state(&mut self) -> Result<TreeState, SyncError> {
         let state = read_tree(&self.source.rpc, &self.source.pool).await?;
         if state.ledger < self.ledger {
             return Err(SyncError::Behind);
         }
+        if state.ledger - self.ledger > MAXIMUM_SCAN_LEDGERS {
+            return Err(RpcError::Malformed.into());
+        }
+        Ok(state)
+    }
+
+    async fn advance_on_server(&mut self) -> Result<Progress, SyncError> {
+        let state = self.read_state().await?;
         if state.next_index as usize == self.tree.len() {
             self.verify(&state, self.tree.len()).await?;
             self.save(state.ledger, self.tree.len(), &[])?;
@@ -208,13 +261,48 @@ impl Indexer {
         if self.ledger + 1 >= health.oldest_ledger {
             return Err(SyncError::Behind);
         }
+        let (server, oldest_ledger) = self.longest_history().await?;
+        self.source.rpc = server;
+        if self.ledger + 1 >= oldest_ledger {
+            let state = self.read_state().await?;
+            let scan = self.source.scan(self.ledger + 1, state.ledger).await?;
+            return self.append_events(state, scan).await;
+        }
+        self.restore(oldest_ledger).await
+    }
+
+    async fn longest_history(&mut self) -> Result<(Rpc, u32), SyncError> {
+        let mut longest: Option<(Rpc, u32)> = None;
+        let mut answers = 0;
+        for server in self.servers.reachable().await {
+            let Ok(health) = server.health().await else {
+                continue;
+            };
+            answers += 1;
+            if longest
+                .as_ref()
+                .is_none_or(|(_, oldest)| health.oldest_ledger < *oldest)
+            {
+                longest = Some((server, health.oldest_ledger));
+            }
+        }
+        let (server, oldest_ledger) = longest.ok_or(RpcError::Transport)?;
+        let missing_since = *self.history_missing_since.get_or_insert_with(Instant::now);
+        let is_complete = answers == self.servers.servers() || self.ledger + 1 >= oldest_ledger;
+        if !is_complete && missing_since.elapsed() < HISTORY_PATIENCE {
+            return Err(SyncError::HistoryUnreachable);
+        }
+        Ok((server, oldest_ledger))
+    }
+
+    async fn restore(&mut self, oldest_ledger: u32) -> Result<Progress, SyncError> {
         let start = self.tree.len();
         let first_chunk = start as u32 / CHUNK_LEAVES;
         let range = read_leaves(&self.source.rpc, &self.source.pool, first_chunk).await?;
         let state = range.tree;
         let known = start - (first_chunk * CHUNK_LEAVES) as usize;
         let missing = range.leaves.get(known..).ok_or(SyncError::Behind)?;
-        let scan = self.source.scan(health.oldest_ledger, state.ledger).await?;
+        let scan = self.source.scan(oldest_ledger, state.ledger).await?;
         let mut events = Vec::new();
         let mut covered = 0;
         for (first_leaf, event) in scan {
@@ -259,6 +347,7 @@ impl Indexer {
     }
 
     fn save(&mut self, ledger: u32, start: usize, events: &[PoolEvent]) -> Result<(), SyncError> {
+        self.history_missing_since = None;
         let leaves: Vec<Digest> = (start..self.tree.len())
             .map_while(|position| self.tree.leaf(position).copied())
             .collect();
