@@ -2,7 +2,7 @@ use crate::note::DIGEST_BYTES;
 
 pub const HASH_BYTES: usize = 32;
 pub const ADDRESS_BYTES: usize = 56;
-pub const DOMAIN: &[u8; 16] = b"pqswap/ctx/v1\0\0\0";
+pub const DOMAIN: &[u8; 16] = b"tacita/ctx/v1\0\0\0";
 pub const TRANSFER_BODY_BYTES: usize = 2 * HASH_BYTES;
 pub const WITHDRAW_BODY_BYTES: usize = ADDRESS_BYTES;
 pub const SWAP_BODY_BYTES: usize = ADDRESS_BYTES + 4 + 8 + DIGEST_BYTES + HASH_BYTES;
