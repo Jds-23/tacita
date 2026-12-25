@@ -1,11 +1,12 @@
 use api::ErrorBody;
+use api::faucet::{FaucetRequest, FaucetResponse, FaucetStatus};
 use api::indexer::{EventsResponse, LeavesResponse, StatusResponse};
 use api::relayer::{QuoteRequest, QuoteResponse, SubmitRequest, SubmitResponse};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-const EXAMPLES: usize = 12;
+const EXAMPLES: usize = 15;
 
 fn round_trip<T: Serialize + DeserializeOwned>(text: &str) {
     let parsed: T = serde_json::from_str(text).unwrap_or_else(|error| panic!("{error}: {text}"));
@@ -27,6 +28,9 @@ pub fn run(document: &str) -> String {
             "StatusResponse" => round_trip::<StatusResponse>(text),
             "LeavesResponse" => round_trip::<LeavesResponse>(text),
             "EventsResponse" => round_trip::<EventsResponse>(text),
+            "FaucetStatus" => round_trip::<FaucetStatus>(text),
+            "FaucetRequest" => round_trip::<FaucetRequest>(text),
+            "FaucetResponse" => round_trip::<FaucetResponse>(text),
             other => panic!("unknown example type {other}"),
         }
         examples += 1;

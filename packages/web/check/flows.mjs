@@ -70,6 +70,15 @@ export async function deposit(page, value) {
   return finish(await review(page), /^Sign in/, /^Deposited/);
 }
 
+export async function useFaucet(page) {
+  await page.getByRole("button", { name: "Get 100 test XLM" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("heading", { name: "Received 100 XLM" }).waitFor({ timeout: SETTLE_TIMEOUT });
+  assert.match(await dialog.innerText(), /Everyone can see[\s\S]*Paid by the faucet's account[\s\S]*100 XLM[\s\S]*Ledger \d+[\s\S]*\(inner\)[\s\S]*Stays hidden/);
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await dialog.waitFor({ state: "detached" });
+}
+
 export async function quoteSwap(page, value) {
   await pick(page, "Swap");
   await amount(page, value);

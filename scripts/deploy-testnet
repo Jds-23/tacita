@@ -4,7 +4,11 @@ cd "$(dirname "$0")/.."
 
 NETWORK=testnet
 PASSPHRASE="Test SDF Network ; September 2015"
-RPC_URL=https://soroban-testnet.stellar.org
+RPC_URLS=(
+  https://soroban-testnet.stellar.org
+  https://soroban-rpc.testnet.stellar.gateway.fm
+  https://rpc.ankr.com/stellar_testnet_soroban
+)
 ROUTER=CCJUD55AG6W5HAI5LRVNKAE5WDP5XGZBUDS5WNTIVDU7O264UZZE7BRD
 ADMIN=pqswap-admin
 ISSUER=pqswap-issuer
@@ -95,13 +99,13 @@ fi
   call "$pool" set_adapter --adapter "$adapter" --is_allowed true >/dev/null
 
 mkdir -p "$(dirname "$DEPLOYMENT")"
-jq -n --arg network "$NETWORK" --arg passphrase "$PASSPHRASE" --arg rpc "$RPC_URL" \
+jq -n --arg network "$NETWORK" --arg passphrase "$PASSPHRASE" --argjson rpcs "$(jq -nc '$ARGS.positional' --args "${RPC_URLS[@]}")" \
   --arg network_id "$(printf %s "$PASSPHRASE" | shasum -a 256 | cut -d' ' -f1)" \
   --arg pool "$pool" --argjson ledger "$ledger" --arg verifier "$verifier" --arg adapter "$adapter" \
   --arg router "$ROUTER" --arg pair "$pair" --arg admin "$admin" --arg issuer "$issuer" \
   --arg native "$native" --arg token "$token" --arg code "$CODE" --argjson decimals "$DECIMALS" \
   --arg pool_hash "$pool_hash" --arg verifier_hash "$verifier_hash" --arg adapter_hash "$adapter_hash" \
-  '{network: $network, network_passphrase: $passphrase, network_id: $network_id, rpc_url: $rpc,
+  '{network: $network, network_passphrase: $passphrase, network_id: $network_id, rpc_url: $rpcs[0], rpc_urls: $rpcs,
     pool: $pool, deployed_ledger: $ledger, verifier: $verifier, adapter: $adapter, admin: $admin,
     soroswap: {router: $router, pair: $pair},
     assets: [{id: 1, code: "XLM", contract: $native, decimals: $decimals},

@@ -34,6 +34,7 @@ const EVENT_LIMIT: usize = 10_000;
 const LEDGER_SHIFT: u32 = 32;
 const LEDGERS_PER_SCAN: u32 = 10_000;
 const FUNDED_STROOPS: i64 = 100_000_000_000;
+const LEDGER_SECONDS: u64 = 5;
 const STATE_BYTES: u64 = 8_310_000_000;
 const OTHER_PASSPHRASE: &str = "Public Global Stellar Network ; September 2015";
 
@@ -145,6 +146,13 @@ pub struct Statistics {
     pub busy: usize,
 }
 
+#[derive(Clone)]
+struct View {
+    entries: Rc<Entries>,
+    sequence: u32,
+    events: usize,
+}
+
 pub struct Ledger {
     entries: Rc<Entries>,
     settings: NetworkConfig,
@@ -157,6 +165,8 @@ pub struct Ledger {
     pub authorization: Authorization,
     pub other_root: Option<[u8; 32]>,
     pub is_down: bool,
+    pub is_friendbot_down: bool,
+    pub fundings: usize,
     pub is_other_network: bool,
     pub lost_replies: usize,
     pub busy_replies: usize,
@@ -164,6 +174,9 @@ pub struct Ledger {
     pub altered_event: Option<usize>,
     pub closed: Vec<Closed>,
     pub failures: Vec<String>,
+    pub is_recording: bool,
+    views: Vec<View>,
+    lag: u32,
     queue: VecDeque<Queued>,
     applied: HashMap<String, Applied>,
 }
@@ -258,6 +271,8 @@ impl Ledger {
             authorization: Authorization::Honest,
             other_root: None,
             is_down: false,
+            is_friendbot_down: false,
+            fundings: 0,
             is_other_network: false,
             lost_replies: 0,
             busy_replies: 0,
@@ -265,6 +280,9 @@ impl Ledger {
             altered_event: None,
             closed: Vec::new(),
             failures: Vec::new(),
+            is_recording: false,
+            views: Vec::new(),
+            lag: 0,
             queue: VecDeque::new(),
             applied: HashMap::new(),
         }
@@ -341,6 +359,18 @@ impl Ledger {
         self.create_account(id, FUNDED_STROOPS);
     }
 
+    pub fn friendbot(&mut self, id: &AccountId) -> bool {
+        if self.is_friendbot_down || self.balance(id) >= FUNDED_STROOPS {
+            return false;
+        }
+        match self.account(id) {
+            Some(account) => self.set_balance(id, account.balance + FUNDED_STROOPS),
+            None => self.fund(id),
+        }
+        self.fundings += 1;
+        true
+    }
+
     pub fn invoke(&mut self, source: &AccountId, function: HostFunction) -> Result<ScVal, String> {
         let outcome = simulate_invoke_host_function_op(
             Rc::new(Snapshot(Rc::clone(&self.entries))),
@@ -395,6 +425,28 @@ impl Ledger {
         }
     }
 
+    pub fn answer_behind(&mut self, lag: u32, method: &str, params: &Value) -> Result<Value, (i64, String)> {
+        let position = self.views.len().checked_sub(lag as usize);
+        let Some(view) = position.and_then(|position| self.views.get(position)).cloned() else {
+            return self.answer(method, params);
+        };
+        let entries = std::mem::replace(&mut self.entries, view.entries);
+        let sequence = std::mem::replace(&mut self.sequence, view.sequence);
+        let events = self.events.split_off(view.events);
+        self.lag = sequence - view.sequence;
+        let answer = self.answer(method, params);
+        self.lag = 0;
+        self.events.extend(events);
+        self.sequence = sequence;
+        self.entries = entries;
+        answer
+    }
+
+    fn close_time(&self, sequence: u32) -> String {
+        let age = u64::from(self.sequence + self.lag - sequence) * LEDGER_SECONDS;
+        (self.now() - age).to_string()
+    }
+
     pub fn answer(&mut self, method: &str, params: &Value) -> Result<Value, (i64, String)> {
         if self.is_down {
             return Err((-32603, "down".into()));
@@ -410,6 +462,8 @@ impl Ledger {
             "getHealth" => Ok(json!({
                 "status": "healthy", "latestLedger": self.sequence, "oldestLedger": self.oldest,
                 "ledgerRetentionWindow": self.sequence - self.oldest,
+                "latestLedgerCloseTime": self.close_time(self.sequence),
+                "oldestLedgerCloseTime": self.close_time(self.oldest),
             })),
             "getLedgerEntries" => self.ledger_entries(params),
             "getEvents" => self.get_events(params),
@@ -683,16 +737,24 @@ impl Ledger {
 
     fn get_transaction(&self, params: &Value) -> Result<Value, (i64, String)> {
         let hash = params["hash"].as_str().unwrap_or_default();
-        let found = self.applied.get(hash);
+        let found = self.applied.get(hash).filter(|applied| applied.ledger <= self.sequence);
         Ok(json!({
             "status": found.map_or("NOT_FOUND", |applied| if applied.is_success { "SUCCESS" } else { "FAILED" }),
             "ledger": found.map_or(0, |applied| applied.ledger),
             "resultXdr": found.map(|applied| applied.result.clone()),
-            "latestLedger": self.sequence, "latestLedgerCloseTime": self.now().to_string(),
+            "latestLedger": self.sequence, "latestLedgerCloseTime": self.close_time(self.sequence),
+            "oldestLedger": self.oldest, "oldestLedgerCloseTime": self.close_time(self.oldest),
         }))
     }
 
     pub fn close(&mut self) {
+        if self.is_recording {
+            self.views.push(View {
+                entries: Rc::clone(&self.entries),
+                sequence: self.sequence,
+                events: self.events.len(),
+            });
+        }
         self.sequence += 1;
         let mut instructions = 0u64;
         while let Some(queued) = self.queue.pop_front() {
@@ -705,7 +767,10 @@ impl Ledger {
                 return;
             }
             instructions += declared;
-            if !self.is_late(&queued.transaction, self.sequence) {
+            let is_next = self
+                .account(&queued.source)
+                .is_some_and(|account| account.seq_num.0 + 1 == queued.transaction.seq_num.0);
+            if is_next && !self.is_late(&queued.transaction, self.sequence) {
                 self.apply(&queued);
             }
         }

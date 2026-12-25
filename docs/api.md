@@ -1,6 +1,6 @@
-# Relayer and indexer HTTP API
+# Relayer, faucet and indexer HTTP API
 
-The types are in `crates/api`; `scripts/check-client` parses every example below into them. Neither service ever receives keys, seeds, blindings, viewing keys, addresses of notes or witness data. Both are optional and untrusted.
+The types are in `crates/api`; `scripts/check-client` parses every example below into them. No service ever receives keys, seeds, blindings, viewing keys, addresses of notes or witness data. All are optional and untrusted.
 
 ## Conventions
 
@@ -9,7 +9,7 @@ The types are in `crates/api`; `scripts/check-client` parses every example below
 - Every 64-bit amount is a canonical decimal string. Asset numbers, ledgers and leaf positions are JSON numbers.
 - Stellar addresses are strkey text, G or C only.
 - Success is status 200. Any other status carries an `ErrorBody`. Redirects are not followed.
-- Browsers call both services, so send permissive CORS headers. Do not log client addresses with request bodies.
+- Browsers call the services, so send permissive CORS headers. Do not log client addresses with request bodies.
 
 ```json ErrorBody
 {
@@ -155,6 +155,44 @@ Real envelopes are 1217 bytes and real proofs are far longer than in these examp
 Sending the same call again is safe at any time. While it is pending or after it has landed, the answer is the latest transaction; after it has failed or expired, the call is tried again. A different call with one of the same nullifiers gets `nullifier_pending` while the first may still land, `nullifier_spent` once the first has landed, and is accepted once the first has failed or expired. Neither error names the first call or its transaction.
 
 Before paying, check that `relayer` is your account, `fee` covers your quote, `expiry_ledger` has not passed, and simulation succeeds.
+
+## Faucet
+
+Testnet only. It pays a fixed deposit of one asset from its own account, so a wallet without a Stellar account gets a private note.
+
+### `GET /v1/faucet`
+
+```json FaucetStatus
+{
+  "network": "cee0302d59844d32bdca915c8203dd44b33fbb7edc19051ea37abedf28ecd472",
+  "pool": "CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526",
+  "account": "GACQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKBIFAUCQKG7N",
+  "asset": 1,
+  "amount": "1000000000",
+  "remaining": 90
+}
+```
+
+`account` pays and is public. `remaining` is how many deposits it can still pay today.
+
+### `POST /v1/faucet`
+
+`inner` comes from the wallet's prepared deposit of exactly `asset` and `amount`.
+
+```json FaucetRequest
+{
+  "asset": 1,
+  "inner": "0606060606060606060606060606060606060606060606060606060606060606"
+}
+```
+
+```json FaucetResponse
+{
+  "transaction": "0909090909090909090909090909090909090909090909090909090909090909"
+}
+```
+
+`transaction` means submitted, not confirmed; confirm the deposit from pool events by its `inner`. The same `inner` is paid once: a repeated request gets the latest transaction, or tries again after a failure. `duplicate_commitment` means that the note is already in the pool. `unavailable` is not final: the deposit may still land, and asking again with the same `inner` is safe. `rate_limited` also covers the daily limits and a full queue.
 
 ## Indexer
 

@@ -5,11 +5,8 @@ mod check;
 mod claims;
 mod journal;
 mod limits;
-mod network;
 mod policy;
-mod secret;
 mod submit;
-mod transaction;
 
 use core::time::Duration;
 use std::error::Error;
@@ -22,14 +19,15 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use api::ErrorCode;
 use api::encoding::Amount;
 use api::relayer::{QUOTE_PATH, QuoteRequest, QuoteResponse, SUBMIT_PATH, SubmitRequest, SubmitResponse};
-use axum::body::{Body, to_bytes};
+use axum::body::Body;
 use axum::extract::{ConnectInfo, State};
 use axum::routing::post;
 use axum::{Json, Router};
-use serde::de::DeserializeOwned;
+use services::account::Account;
 use services::deployment::Deployment;
+use services::limits::{MINUTE, RateLimit};
 use services::rpc::Rpc;
-use services::web::{Refusal, cors, shutdown_signal, unknown_method, unknown_path};
+use services::web::{Refusal, cors, read_json, setting, shutdown_signal, unknown_method, unknown_path};
 use tokio::sync::Semaphore;
 use zeroize::Zeroizing;
 
@@ -37,9 +35,8 @@ use crate::channels::{Channels, Treasury};
 use crate::check::{MAXIMUM_PROOF_BYTES, Rules};
 use crate::claims::Claims;
 use crate::journal::Journal;
-use crate::limits::{RateLimit, SponsorBudget};
+use crate::limits::SponsorBudget;
 use crate::policy::{Kind, Policy};
-use crate::secret::Account;
 use crate::submit::{Relayer, answer};
 
 pub const SERVICE: &str = "relayer";
@@ -51,7 +48,6 @@ const DEFAULT_JOURNAL: &str = ".services/submissions.sqlite";
 const DEFAULT_SPONSOR: &str = ".services/sponsor.json";
 const MAXIMUM_QUOTE_BYTES: usize = 1 << 10;
 const MAXIMUM_SUBMIT_BYTES: usize = 2 * MAXIMUM_PROOF_BYTES + (16 << 10);
-const BODY_TIMEOUT: Duration = Duration::from_secs(10);
 const CONCURRENT_REQUESTS: usize = 64;
 const LEDGER_PERIOD: Duration = Duration::from_millis(2500);
 const LEDGER_FAILURES: u32 = 12;
@@ -65,14 +61,6 @@ struct Shared {
 }
 
 type Answer<T> = Result<Json<T>, Refusal>;
-
-async fn read_json<T: DeserializeOwned>(body: Body, maximum: usize) -> Result<T, Refusal> {
-    let bytes = tokio::time::timeout(BODY_TIMEOUT, to_bytes(body, maximum))
-        .await
-        .map_err(|_| Refusal(ErrorCode::MalformedRequest))?
-        .map_err(|_| Refusal(ErrorCode::MalformedRequest))?;
-    serde_json::from_slice(&bytes).map_err(|_| Refusal(ErrorCode::MalformedRequest))
-}
 
 async fn quote(
     State(shared): State<Arc<Shared>>,
@@ -169,20 +157,12 @@ async fn keep_funded(relayer: Arc<Relayer>) {
     }
 }
 
-fn setting(name: &str, default: &str) -> String {
-    std::env::var(name).unwrap_or_else(|_| default.to_owned())
-}
-
 fn load_account() -> Result<Account, Box<dyn Error>> {
     if let Ok(text) = std::env::var("PQSWAP_RELAYER_SECRET") {
         return Ok(Account::parse(&Zeroizing::new(text))?);
     }
     let path = PathBuf::from(setting("PQSWAP_RELAYER_SECRET_FILE", DEFAULT_SECRET));
     Ok(Account::load(&path)?)
-}
-
-fn public_address(account: &Account) -> String {
-    services::xdr::ScAddress::Account(account.id()).to_string()
 }
 
 async fn run() -> Result<(), Box<dyn Error>> {
@@ -192,8 +172,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let listen: SocketAddr = setting("PQSWAP_RELAYER_LISTEN", DEFAULT_LISTEN).parse()?;
     let sponsor = PathBuf::from(setting("PQSWAP_RELAYER_SPONSOR_FILE", DEFAULT_SPONSOR));
     let journal = PathBuf::from(setting("PQSWAP_RELAYER_JOURNAL", DEFAULT_JOURNAL));
-    let rpc = Rpc::new(&setting("PQSWAP_RPC_URL", &deployment.rpc_url))?;
-    rpc.require_network(&deployment.network_passphrase).await?;
+    let replacement = std::env::var("PQSWAP_RPC_URL").ok();
+    let urls = deployment.rpc_servers(replacement.as_deref());
+    let rpc = Rpc::new(SERVICE, &urls, &deployment.network_passphrase)?;
+    rpc.pin().await?;
     let channels = policy.channels;
     let relayer = Arc::new(Relayer {
         pool: deployment.pool.parse().map_err(|_| "pool address is invalid")?,
@@ -204,7 +186,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         ledger: AtomicU32::new(rpc.health().await?.latest_ledger),
         rules: Rules {
             context: deployment.context()?,
-            relayer: public_address(&account),
+            relayer: account.address(),
             deployment,
             policy,
         },
@@ -217,8 +199,8 @@ async fn run() -> Result<(), Box<dyn Error>> {
     services::log!(SERVICE, "resumed {resumed} unfinished calls");
     let policy = &relayer.rules.policy;
     let shared = Arc::new(Shared {
-        quotes: RateLimit::new(policy.quotes_per_minute),
-        submissions: RateLimit::new(policy.submissions_per_minute),
+        quotes: RateLimit::new(policy.quotes_per_minute, MINUTE),
+        submissions: RateLimit::new(policy.submissions_per_minute, MINUTE),
         requests: Semaphore::new(CONCURRENT_REQUESTS),
         relayer: Arc::clone(&relayer),
     });
@@ -249,7 +231,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
 fn create_secret(path: &str) -> Result<(), Box<dyn Error>> {
     let account = Account::create(&PathBuf::from(path))?;
-    println!("{}", public_address(&account));
+    println!("{}", account.address());
     Ok(())
 }
 

@@ -1318,6 +1318,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
 
 [[package]]
+name = "faucet"
+version = "0.1.0"
+dependencies = [
+ "api",
+ "axum",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "services",
+ "spec",
+ "tokio",
+]
+
+[[package]]
 name = "ff"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3003,9 +3018,6 @@ dependencies = [
  "approval",
  "axum",
  "client",
- "ed25519-dalek 3.0.0",
- "getrandom 0.4.4",
- "hkdf",
  "rusqlite",
  "serde",
  "serde_json",
@@ -3042,6 +3054,7 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "serde_urlencoded",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
@@ -3434,14 +3447,19 @@ dependencies = [
  "api",
  "axum",
  "client",
+ "ed25519-dalek 3.0.0",
+ "getrandom 0.4.4",
+ "hkdf",
  "reqwest",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "spec",
+ "stellar-strkey",
  "stellar-xdr",
  "tokio",
  "tower-http",
+ "zeroize",
 ]
 
 [[package]]

@@ -1,4 +1,4 @@
-export type ServiceName = "relayer" | "indexer" | "Stellar RPC";
+export type ServiceName = "relayer" | "indexer" | "faucet" | "Stellar RPC";
 
 export type Refusal =
   | "malformed_request"
@@ -33,6 +33,11 @@ export class Unreachable extends Error {
   }
 }
 
+export const RECONNECTING = "Reconnecting to Stellar";
+export const RECONNECT_MILLISECONDS = 3_000;
+
+export const isOutage = (error: unknown): boolean => error instanceof Unreachable && error.service === "Stellar RPC";
+
 export class Refused extends Error {
   constructor(
     readonly service: ServiceName,
@@ -41,6 +46,8 @@ export class Refused extends Error {
     super(`The ${service} refused: ${REFUSALS[code]}.`);
   }
 }
+
+export const isUnavailable = (error: unknown): boolean => error instanceof Refused && error.code === "unavailable";
 
 export class Malformed extends Error {
   constructor(readonly service: ServiceName) {

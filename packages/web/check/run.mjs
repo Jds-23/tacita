@@ -5,9 +5,11 @@ import { createServer } from "node:http";
 import { extname, join, normalize } from "node:path";
 import { chromium } from "playwright-core";
 import * as flows from "./flows.mjs";
+import { checkOutages, stellarServers } from "./outage.mjs";
 
 const PACKAGE = new URL("..", import.meta.url).pathname;
 const DIST = join(PACKAGE, "dist");
+const DIST_WITHOUT_FAUCET = join(PACKAGE, "../../target/web-without-faucet");
 const SCREENSHOTS = join(PACKAGE, "../../target/web-screenshots");
 const FIXTURE_URL = "http://127.0.0.1:8799";
 const DEVELOPMENT_URL = "http://127.0.0.1:5180";
@@ -62,11 +64,11 @@ function checkBundle() {
   report("the production bundle has no fixture code and a fixture build is refused");
 }
 
-async function serveDistribution() {
+async function serveDistribution(directory = DIST) {
   const server = createServer((request, response) => {
     const path = new URL(request.url, "http://localhost").pathname;
     try {
-      const body = readFileSync(join(DIST, normalize(path === "/" ? "/index.html" : path)));
+      const body = readFileSync(join(directory, normalize(path === "/" ? "/index.html" : path)));
       response.writeHead(200, { "content-type": CONTENT_TYPES[extname(path) || ".html"] ?? "application/octet-stream" }).end(body);
     } catch {
       response.writeHead(404).end();
@@ -82,11 +84,12 @@ async function forward(route, target) {
   await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
 }
 
-async function productionPage(browser, url, { extension } = {}) {
+async function productionPage(browser, url, { extension, hasFaucet = true, stellar = stellarServers(deployment, FIXTURE_URL) } = {}) {
   const context = await browser.newContext({ viewport: DESKTOP, permissions: [] });
   await context.route((target) => target.origin !== new URL(url).origin && !target.protocol.startsWith("data"), (route) => {
     const target = new URL(route.request().url());
-    if (target.origin === new URL(deployment.rpc_url).origin) return forward(route, `${FIXTURE_URL}/rpc`);
+    if (stellar.serves(target.origin)) return stellar.answer(route);
+    if (target.port === "8703" && hasFaucet) return forward(route, `${FIXTURE_URL}${target.pathname}`);
     if (["8701", "8702"].includes(target.port)) return forward(route, `${FIXTURE_URL}${target.pathname}${target.search}`);
     return route.abort();
   });
@@ -101,7 +104,7 @@ const pageErrors = [];
 function watchErrors(page) {
   page.on("pageerror", (error) => pageErrors.push(String(error)));
   page.on("console", (message) => {
-    if (message.type() === "error" && !/status of (400|503)/.test(message.text())) pageErrors.push(message.text());
+    if (message.type() === "error" && !/status of (400|429|503)|net::ERR_(CONNECTION_REFUSED|FAILED)/.test(message.text())) pageErrors.push(message.text());
   });
 }
 
@@ -210,6 +213,13 @@ async function checkProduction(browser) {
   await isolated.locator('.sync[data-state="failed"]').waitFor();
   await setOutage("indexer", false);
   report("missing chain history is reported");
+
+  await checkOutages({
+    openPage: (stellar) => productionPage(browser, url, { extension, stellar }),
+    servers: () => stellarServers(deployment, FIXTURE_URL),
+    setOutage,
+    report,
+  });
   server.close();
 }
 
@@ -254,6 +264,94 @@ async function checkUncertainSpends(alice, bob) {
   await contradicted.getByRole("button", { name: "Close" }).click();
   await setOutage("nullifiers", false);
   report("a spend whose outputs are in the pool counts as executed whatever nullifiers the indexer names");
+}
+
+async function checkPendingFaucet(browser, url) {
+  const page = await productionPage(browser, url);
+  const inners = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).port === "8703") inners.push(JSON.parse(request.postData()).inner);
+  });
+  await flows.createWallet(page);
+  await setOutage("faucetAnswer", true);
+  await page.getByRole("button", { name: "Get 100 test XLM" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.locator('.steps li[data-state="now"]', { hasText: "The faucet signs" }).waitFor();
+  await page.reload();
+  await flows.unlock(page);
+  await page.getByText("You asked for 100 XLM.").waitFor();
+  assert.equal(await page.getByRole("button", { name: "Get 100 test XLM" }).count(), 0);
+  await checkAccessibility(page, "pending faucet request");
+  await page.getByRole("button", { name: "Ask again" }).click();
+  await dialog.getByText("The faucet has not confirmed the deposit.").waitFor({ timeout: 30_000 });
+  await setOutage("faucetAnswer", false);
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await dialog.getByRole("heading", { name: "Received 100 XLM" }).waitFor({ timeout: 30_000 });
+  await dialog.getByRole("button", { name: "Done" }).click();
+  assert.equal(await flows.balance(page, "XLM"), 100);
+  assert.ok(inners.length > 2 && new Set(inners).size === 1, "a repeated faucet request used another inner");
+  await flows.pick(page, "Deposit");
+  await page.getByRole("button", { name: "Get 100 test XLM" }).waitFor();
+  report("a faucet request survives a reload and a silent faucet, and repeats the same deposit");
+}
+
+async function checkFaucet(browser) {
+  const server = await serveDistribution();
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  const page = await productionPage(browser, url);
+  await flows.createWallet(page);
+  await page.getByText("Public: the faucet's account").waitFor();
+  assert.ok(await page.getByRole("button", { name: "Review", exact: true }).evaluate((button) => button.classList.contains("secondary")));
+  await checkAccessibility(page, "empty wallet");
+  await flows.useFaucet(page);
+  assert.equal(await flows.balance(page, "XLM"), 100);
+  assert.equal(await page.locator(".faucet").count(), 0);
+  await flows.quoteSwap(page, "25");
+  await flows.finish(await flows.review(page), "Prove and swap", /^You bought/);
+  assert.equal(await flows.balance(page, "XLM"), 75);
+  report("a new wallet gets 100 XLM from the faucet with one click and swaps from it");
+
+  await flows.pick(page, "Deposit");
+  await setOutage("faucetLimit", true);
+  const button = page.getByRole("button", { name: "Get 100 test XLM" });
+  await button.click();
+  await page.getByText("The faucet has reached its limit for now.").waitFor();
+  assert.equal(await flows.balance(page, "XLM"), 75);
+  await setOutage("faucetLimit", false);
+  await page.getByRole("dialog").getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("dialog").getByRole("heading", { name: "Received 100 XLM" }).waitFor();
+  await page.getByRole("button", { name: "Done" }).click();
+  assert.equal(await flows.balance(page, "XLM"), 175);
+  await flows.pick(page, "Deposit");
+  await button.waitFor();
+  await setOutage("faucet", true);
+  await button.click();
+  await page.getByText("The faucet refused: it is not available right now.").waitFor();
+  await setOutage("faucet", false);
+  await page.getByRole("button", { name: "Close" }).click();
+  report("the faucet's limit and outage are explained, and a second deposit works");
+
+  await checkPendingFaucet(browser, url);
+
+  const alone = await productionPage(browser, url, { hasFaucet: false });
+  await flows.createWallet(alone);
+  await alone.getByText("The faucet is not running or cannot be reached.").waitFor();
+  await alone.getByRole("button", { name: /^Connect/ }).waitFor();
+  server.close();
+  const built = spawnSync("bunx", ["vite", "build", "--logLevel", "warn", "--outDir", DIST_WITHOUT_FAUCET, "--emptyOutDir"], {
+    cwd: PACKAGE,
+    env: { ...process.env, WEB_FAUCET_URL: "" },
+    encoding: "utf8",
+  });
+  assert.equal(built.status, 0, built.stderr);
+  assert.doesNotMatch(readFileSync(join(DIST_WITHOUT_FAUCET, "index.html"), "utf8"), /8703/);
+  const hidden = await serveDistribution(DIST_WITHOUT_FAUCET);
+  const without = await productionPage(browser, `http://127.0.0.1:${hidden.address().port}/`);
+  await flows.createWallet(without);
+  await without.getByRole("button", { name: /^Connect/ }).waitFor();
+  assert.equal(await without.locator(".faucet").count(), 0);
+  hidden.close();
+  report("a faucet that is not running is explained, and a build without a faucet has no button");
 }
 
 async function checkTestnet(browser) {
@@ -303,6 +401,9 @@ async function checkFixtureMode(browser) {
   await captureAll(page, "backup");
   await page.getByRole("button", { name: "Cancel" }).click();
   await flows.createWallet(page);
+  await page.getByRole("button", { name: "Get 100 test XLM" }).waitFor();
+  await captureAll(page, "empty");
+  await flows.useFaucet(page);
   await flows.deposit(page, "100");
   await flows.quoteSwap(page, "25");
   await captureAll(page, "swap");
@@ -338,6 +439,7 @@ try {
   await reachable(`${FIXTURE_URL}/v1/status`);
   browser = await chromium.launch({ channel: "chrome", headless: true });
   await checkProduction(browser);
+  await checkFaucet(browser);
   await checkFixtureMode(browser);
   if (process.argv.includes(LIVE_FLAG)) await checkTestnet(browser);
   assert.deepEqual(pageErrors, [], "the browser console has errors");

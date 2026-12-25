@@ -2,6 +2,14 @@ import type { Balance, Batch, Funding, HistoryEntry, PoolEvent, PreparedDeposit,
 
 export type PublicEvent = PoolEvent extends infer Event ? (Event extends PoolEvent ? Omit<Event, "envelopes"> : never) : never;
 
+export interface FaucetRequest {
+  readonly account: string;
+  readonly asset: number;
+  readonly units: string;
+  readonly inner: string;
+  readonly expiryLedger: number;
+}
+
 export interface Snapshot {
   readonly address: string;
   readonly addressId: string;
@@ -12,6 +20,7 @@ export interface Snapshot {
   readonly events: PublicEvent[];
   readonly crowd: Record<number, number>;
   readonly reservedUntil: number | undefined;
+  readonly faucetRequest: FaucetRequest | undefined;
 }
 
 export type SpendRequest =
@@ -47,6 +56,7 @@ export interface WalletApi {
   addressId(address: string): Promise<string>;
   prepareDeposit(asset: number, units: string): Promise<PreparedDeposit>;
   reserveDeposit(counter: number, expiryLedger: number): Promise<void>;
+  requestFaucet(account: string, asset: number, units: string, expiryLedger: number): Promise<Snapshot>;
   prove(request: SpendRequest, terms: Terms): Promise<Proved>;
   reserve(nullifiers: string[], expiryLedger: number): Promise<Snapshot>;
 }

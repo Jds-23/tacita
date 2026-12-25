@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 indexer_port="${DEMO_INDEXER_PORT:-8701}"
 relayer_port="${DEMO_RELAYER_PORT:-8702}"
+faucet_port="${DEMO_FAUCET_PORT:-8703}"
 web_port="${DEMO_WEB_PORT:-4173}"
 friendbot=https://friendbot.stellar.org
 horizon=https://horizon-testnet.stellar.org
@@ -13,8 +14,10 @@ export PQSWAP_DEPLOYMENT=deployments/testnet.json
 export PQSWAP_RELAYER_SECRET_FILE="${PQSWAP_RELAYER_SECRET_FILE:-.services/relayer.secret}"
 export PQSWAP_INDEXER_LISTEN="127.0.0.1:$indexer_port"
 export PQSWAP_RELAYER_LISTEN="127.0.0.1:$relayer_port"
+export PQSWAP_FAUCET_LISTEN="127.0.0.1:$faucet_port"
 export WEB_INDEXER_URL="http://$PQSWAP_INDEXER_LISTEN"
 export WEB_RELAYER_URL="http://$PQSWAP_RELAYER_LISTEN"
+export WEB_FAUCET_URL="http://$PQSWAP_FAUCET_LISTEN"
 web_url="http://127.0.0.1:$web_port/"
 
 say() { echo "demo: $*"; }
@@ -37,11 +40,17 @@ need lsof "Install it with your package manager"
 if [ ! -d "$(rustc --print sysroot)/lib/rustlib/wasm32-unknown-unknown" ]; then
   fail "the Rust target for the browser is missing. Run: rustup target add wasm32-unknown-unknown"
 fi
-rpc="$(jq -er .rpc_url "$PQSWAP_DEPLOYMENT")"
 pool="$(jq -er .pool "$PQSWAP_DEPLOYMENT")"
 export PQSWAP_INDEXER_DATABASE="${PQSWAP_INDEXER_DATABASE:-.services/indexer-$pool.sqlite}"
-curl --silent --fail --max-time 15 --output /dev/null --header 'content-type: application/json' \
-  --data '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' "$rpc" || fail "Stellar testnet does not answer at $rpc. Check the network connection."
+stellar_answers() {
+  local rpc
+  for rpc in $(jq -er '(.rpc_urls // [.rpc_url])[]' "$PQSWAP_DEPLOYMENT"); do
+    curl --silent --fail --max-time 10 --output /dev/null --header 'content-type: application/json' \
+      --data '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' "$rpc" && return 0
+  done
+  return 1
+}
+stellar_answers || fail "no Stellar testnet RPC server answers. Check the network connection."
 
 is_taken() { lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }
 indexer_answers() {
@@ -51,14 +60,20 @@ relayer_answers() {
   curl --silent --fail --max-time 5 --header 'content-type: application/json' --data '{"operation":"transfer"}' "$WEB_RELAYER_URL/v1/quote" |
     jq -e '.relayer | type == "string"' >/dev/null 2>&1
 }
+faucet_answers() {
+  local status
+  status="$(curl --silent --max-time 5 "$WEB_FAUCET_URL/v1/faucet")" || return 1
+  jq -e --arg pool "$pool" '.pool == $pool or .error == "unavailable"' <<<"$status" >/dev/null 2>&1
+}
 web_answers() {
   local page
   page="$(curl --silent --fail --max-time 5 "$web_url")" || return 1
-  [[ "$page" == *pqswap* && "$page" == *"$WEB_INDEXER_URL"* && "$page" == *"$WEB_RELAYER_URL"* ]]
+  [[ "$page" == *pqswap* && "$page" == *"$WEB_INDEXER_URL"* && "$page" == *"$WEB_RELAYER_URL"* && "$page" == *"$WEB_FAUCET_URL"* ]]
 }
 
 reuse_indexer=0
 reuse_relayer=0
+reuse_faucet=0
 reuse_web=0
 check_port() {
   local name="$1" port="$2" variable="$3"
@@ -69,6 +84,7 @@ check_port() {
 }
 check_port indexer "$indexer_port" DEMO_INDEXER_PORT
 check_port relayer "$relayer_port" DEMO_RELAYER_PORT
+check_port faucet "$faucet_port" DEMO_FAUCET_PORT
 check_port web "$web_port" DEMO_WEB_PORT
 
 umask 077
@@ -76,6 +92,7 @@ mkdir -p .services
 packages=()
 [ "$reuse_indexer" = 1 ] || packages+=(--package indexer)
 [ "$reuse_relayer" = 1 ] || packages+=(--package relayer)
+[ "$reuse_faucet" = 1 ] || packages+=(--package faucet)
 if [ "${#packages[@]}" -gt 0 ]; then
   say "building the services, the first time takes a few minutes"
   cargo build --release --locked "${packages[@]}"
@@ -149,6 +166,12 @@ if [ "$reuse_relayer" = 0 ]; then
   processes+=("$!")
   say "starting the relayer on port $relayer_port, its first start also creates its channel accounts"
   await relayer
+fi
+if [ "$reuse_faucet" = 0 ]; then
+  target/release/faucet >.services/faucet.log 2>&1 &
+  processes+=("$!")
+  say "starting the faucet on port $faucet_port, its first start also funds its account through friendbot"
+  await faucet
 fi
 if [ "$reuse_web" = 0 ]; then
   (cd packages/web && exec node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port "$web_port" --strictPort) >.services/web.log 2>&1 &

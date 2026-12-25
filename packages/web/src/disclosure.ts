@@ -1,5 +1,5 @@
 import { describe, formatUnits } from "./amount";
-import { assetById } from "./config";
+import { assetById, hasFaucet } from "./config";
 import type { Intent, Plan } from "./operation";
 
 export interface Fact {
@@ -42,6 +42,23 @@ function describeDeposit(intent: Extract<Intent, { kind: "deposit" }>, plan: Pla
       { label: "What you do with it next", value: "Later spends do not name this deposit" },
     ],
     caution: "Everyone can see that this account put money into the pool.",
+  };
+}
+
+function describeFaucet(intent: Extract<Intent, { kind: "faucet" }>, plan: Plan | undefined): Disclosure {
+  return {
+    headline: "The faucet's deposit is public. What you do next is not.",
+    visible: [
+      { label: "Paid by the faucet's account", value: shorten(intent.account) },
+      { label: "Asset and amount", value: amountLabel(intent.units, intent.asset) },
+      { label: "Time", value: LANDING },
+      { label: "One-time code of your note (inner)", value: plan?.kind === "faucet" ? shorten(plan.inner) : "Set when you ask" },
+    ],
+    hidden: [
+      { label: "Your private address", value: "Never written on chain" },
+      { label: "What you do with it next", value: "Later spends do not name this deposit" },
+    ],
+    caution: "Everyone can see that the faucet paid someone. The faucet itself sees which deposit your browser asked for.",
   };
 }
 
@@ -122,6 +139,8 @@ function describeMerge(plan: Extract<Plan, { kind: "spend" }>): Disclosure {
 export function disclose(intent: Intent, crowd: number, plan?: Plan): Disclosure {
   if (plan?.kind === "spend" && plan.mergesLeft > 0) return describeMerge(plan);
   switch (intent.kind) {
+    case "faucet":
+      return describeFaucet(intent, plan);
     case "deposit":
       return describeDeposit(intent, plan);
     case "transfer":
@@ -141,4 +160,4 @@ export function settleDisclosure(disclosure: Disclosure, ledger: number, bought:
   return { ...disclosure, visible: disclosure.visible.map(settled) };
 }
 
-export const SERVICE_NOTICE = "The relayer, indexer and Stellar RPC server also see your network address and when you connect. The RPC server sees the amounts you ask prices for.";
+export const SERVICE_NOTICE = `The ${hasFaucet ? "faucet, " : ""}relayer, indexer and Stellar RPC server also see your network address and when you connect. The RPC server sees the amounts you ask prices for.`;

@@ -24,7 +24,7 @@ const withoutFee = (withdrawal: string, fee: string): bigint => BigInt(withdrawa
 function ownText(entry: HistoryEntry): Pick<Line, "title" | "detail"> {
   switch (entry.kind) {
     case "deposited":
-      return { title: `Deposited ${describe(entry.amount, entry.asset)}`, detail: "From your public account" };
+      return { title: `Deposited ${describe(entry.amount, entry.asset)}`, detail: "From a public account" };
     case "received":
       return { title: `Received ${describe(entry.amount, entry.asset)}`, detail: entry.memo ? `Memo: ${entry.memo}` : "No memo" };
     case "sent":

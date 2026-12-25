@@ -10,13 +10,14 @@ import init, {
   addressId,
   generateSeed,
 } from "../wasm/client_wasm.js";
-import type { ProvingStage, PublicEvent, Snapshot, SpendRequest, WalletApi, WorkerRequest, WorkerResponse } from "./protocol";
+import type { FaucetRequest, ProvingStage, PublicEvent, Snapshot, SpendRequest, WalletApi, WorkerRequest, WorkerResponse } from "./protocol";
 import { eraseRecords, readRecord, writeRecord } from "./storage";
 import { type Sealed, type Vault, createVault, openVault, seal, unseal } from "./vault";
 
 const VAULT_RECORD = "vault";
 const CHAIN_RECORD = `chain/${contracts.pool}`;
 const PENDING_RECORD = `pending/${contracts.pool}`;
+const FAUCET_RECORD = `faucet/${contracts.pool}`;
 const LOCK_NAME = "open-wallet";
 
 interface WorkerScope {
@@ -28,6 +29,7 @@ interface Session {
   readonly wallet: Wallet;
   readonly key: CryptoKey;
   chain: Batch | undefined;
+  faucetRequest: FaucetRequest | undefined;
 }
 
 const scope = globalThis as unknown as WorkerScope;
@@ -47,6 +49,13 @@ function withoutEnvelopes(event: Batch["events"][number]): PublicEvent {
   return rest;
 }
 
+function openFaucetRequest(): FaucetRequest | undefined {
+  const { wallet, chain, faucetRequest } = current();
+  if (!faucetRequest || wallet.ledger > faucetRequest.expiryLedger) return undefined;
+  const hasLanded = chain?.events.some((event) => event.operation === "deposit" && event.inner === faucetRequest.inner);
+  return hasLanded ? undefined : faucetRequest;
+}
+
 function snapshot(): Snapshot {
   const { wallet, chain } = current();
   const { spends, hold } = wallet.pending;
@@ -61,6 +70,7 @@ function snapshot(): Snapshot {
     events: (chain?.events ?? []).map(withoutEnvelopes),
     crowd: Object.fromEntries(assets.map(({ id }) => [id, wallet.anonymityUpperBound(id)])),
     reservedUntil: expiries.length > 0 ? Math.max(...expiries) : undefined,
+    faucetRequest: openFaucetRequest(),
   };
 }
 
@@ -82,7 +92,7 @@ async function claimWallet(): Promise<void> {
 async function openSession(seed: string, key: CryptoKey, isNew = false): Promise<Snapshot> {
   const wallet = Wallet.fromSeed(poolConfig, seed);
   await claimWallet();
-  session = { wallet, key, chain: undefined };
+  session = { wallet, key, chain: undefined, faucetRequest: undefined };
   const chain = await readRecord<Batch>(CHAIN_RECORD);
   if (chain) {
     try {
@@ -97,6 +107,8 @@ async function openSession(seed: string, key: CryptoKey, isNew = false): Promise
   if (restored) wallet.restorePending(restored as Pending);
   if (!isNew && !restored?.spends) wallet.markRestored();
   await savePending();
+  const request = await readRecord<Sealed>(FAUCET_RECORD);
+  if (request) session.faucetRequest = JSON.parse(await unseal(key, FAUCET_RECORD, request)) as FaucetRequest;
   return snapshot();
 }
 
@@ -156,6 +168,17 @@ const handlers = (enter: (stage: ProvingStage) => void): WalletApi => ({
   reserveDeposit: async (counter, expiryLedger) => {
     current().wallet.reserveDeposit(counter, expiryLedger);
     await savePending();
+  },
+  requestFaucet: async (account, asset, units, expiryLedger) => {
+    const opened = current();
+    if (openFaucetRequest()) return snapshot();
+    const { counter, call } = opened.wallet.prepareDeposit(asset, units);
+    const request = { account, asset, units, inner: call.inner, expiryLedger };
+    opened.wallet.reserveDeposit(counter, expiryLedger);
+    await savePending();
+    await writeRecord(FAUCET_RECORD, await seal(opened.key, FAUCET_RECORD, JSON.stringify(request)));
+    opened.faucetRequest = request;
+    return snapshot();
   },
   prove: async (request, terms) => {
     const { wallet } = current();

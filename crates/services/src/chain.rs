@@ -1,13 +1,17 @@
+use core::time::Duration;
+
 use spec::hash::Digest;
 use spec::note::{DIGEST_BYTES, decode_digest};
 use stellar_xdr::{
     ContractDataDurability, LedgerEntryData, LedgerKey, LedgerKeyContractData, ScAddress, ScMap, ScVal, ScVec,
 };
 
-use crate::rpc::{Entries, MAXIMUM_KEYS, Rpc, RpcError};
+use crate::rpc::{Entries, MAXIMUM_KEYS, Rpc, RpcError, Simulation};
 
 pub const CHUNK_LEAVES: u32 = 64;
 pub const CHUNKS_PER_READ: u32 = MAXIMUM_KEYS as u32 - 1;
+pub(crate) const CATCH_UP_ATTEMPTS: usize = 20;
+pub(crate) const CATCH_UP_DELAY: Duration = Duration::from_millis(1500);
 const TREE_KEY: &str = "Tree";
 const LEAVES_KEY: &str = "Leaves";
 
@@ -79,6 +83,41 @@ pub async fn read_tree(rpc: &Rpc, pool: &ScAddress) -> Result<TreeState, RpcErro
     let key = tree_key(pool)?;
     let entries = rpc.entries(core::slice::from_ref(&key)).await?;
     decode_tree(&entries, &key)
+}
+
+pub async fn simulate_with_tree(
+    rpc: &Rpc,
+    pool: &ScAddress,
+    transaction: &str,
+) -> Result<(Simulation, TreeState), RpcError> {
+    let newest_seen = rpc.highest_ledger();
+    for _ in 0..CATCH_UP_ATTEMPTS {
+        let (simulation, tree) = simulate_on_one_server(rpc, pool, transaction).await?;
+        if simulation.error.is_none() || tree.ledger >= newest_seen {
+            return Ok((simulation, tree));
+        }
+        tokio::time::sleep(CATCH_UP_DELAY).await;
+    }
+    Err(RpcError::Behind)
+}
+
+async fn simulate_on_one_server(
+    rpc: &Rpc,
+    pool: &ScAddress,
+    transaction: &str,
+) -> Result<(Simulation, TreeState), RpcError> {
+    let mut failure = RpcError::NoServer;
+    for _ in 0..rpc.servers() {
+        let server = rpc.pin().await?;
+        match tokio::try_join!(server.simulate(transaction), read_tree(&server, pool)) {
+            Err(error) if error.is_server_fault() => {
+                server.distrust();
+                failure = error;
+            }
+            answer => return answer,
+        }
+    }
+    Err(failure)
 }
 
 pub async fn read_leaves(rpc: &Rpc, pool: &ScAddress, first_chunk: u32) -> Result<LeafRange, RpcError> {

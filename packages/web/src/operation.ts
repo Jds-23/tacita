@@ -1,19 +1,27 @@
 import type { Transaction } from "@stellar/stellar-sdk";
 import { signWithAccount } from "./chain/account";
+import { type FaucetStatus, fetchFaucet, requestFunds } from "./chain/faucet";
 import { type QuoteRequest, fetchTerms, isExpiryUsable, submitSpend } from "./chain/relayer";
-import { type PriceQuote, buildDeposit, hasFailed, pause, publicBalance, quoteSwap, sendSigned, swapRoute } from "./chain/stellar";
+import { type PriceQuote, Delivery, buildDeposit, hasFailed, publicBalance, quoteSwap, swapRoute } from "./chain/stellar";
+import { pause } from "./chain/servers";
 import { assetById } from "./config";
-import { NotLanded, messageOf } from "./errors";
+import { NotLanded, type Refusal, Refused, Unreachable, isOutage, isUnavailable, messageOf } from "./errors";
 import type { Session } from "./session";
 import type { Terms } from "./wasm/client_wasm.js";
-import type { Proved, ProvingStage, PublicEvent, Snapshot, SpendRequest } from "./wallet/protocol";
+import type { FaucetRequest, Proved, ProvingStage, PublicEvent, Snapshot, SpendRequest } from "./wallet/protocol";
 
 const WATCH_MILLISECONDS = 2_000;
 const MAXIMUM_LOOKS = 5_000;
 const DEPOSIT_EXPIRY_LEDGERS = 60;
+const FAUCET_EXPIRY_LEDGERS = 720;
+const ASK_ATTEMPTS = 5;
+const EXPIRED = "The transaction expired before it reached the pool. Nothing was moved.";
+const FAUCET_UNCONFIRMED = "The faucet has not confirmed the deposit. It may still arrive. Trying again asks for the same deposit, which is paid only once.";
+const LOCKED = "The wallet was locked. It keeps watching once you open it again.";
 const BASIS_POINTS = 10_000n;
 
 export type Intent =
+  | { readonly kind: "faucet"; readonly asset: number; readonly units: bigint; readonly account: string }
   | { readonly kind: "deposit"; readonly asset: number; readonly units: bigint; readonly account: string }
   | { readonly kind: "transfer"; readonly asset: number; readonly units: bigint; readonly recipient: string; readonly recipientId: string; readonly memo: string }
   | { readonly kind: "withdraw"; readonly asset: number; readonly units: bigint; readonly recipient: string }
@@ -29,9 +37,16 @@ export interface DepositPlan {
   readonly expiryLedger: number;
 }
 
+export interface FaucetPlan {
+  readonly kind: "faucet";
+  readonly intent: Extract<Intent, { kind: "faucet" }>;
+  readonly inner: string;
+  readonly expiryLedger: number;
+}
+
 export interface SpendPlan {
   readonly kind: "spend";
-  readonly intent: Exclude<Intent, { kind: "deposit" }>;
+  readonly intent: Exclude<Intent, { kind: "deposit" | "faucet" }>;
   readonly request: SpendRequest;
   readonly terms: Terms;
   readonly price: PriceQuote | undefined;
@@ -40,8 +55,8 @@ export interface SpendPlan {
   readonly crowd: number;
 }
 
-export type Plan = DepositPlan | SpendPlan;
-export type Step = ProvingStage | "sign" | "submit" | "confirm";
+export type Plan = DepositPlan | FaucetPlan | SpendPlan;
+export type Step = ProvingStage | "ask" | "sign" | "submit" | "confirm";
 export type Report = (step: Step) => void;
 
 export interface Receipt {
@@ -50,8 +65,17 @@ export interface Receipt {
   readonly proof: { readonly bytes: number; readonly milliseconds: number } | undefined;
 }
 
-export const stepsOf = (plan: Plan): readonly Step[] =>
-  plan.kind === "deposit" ? ["sign", "submit", "confirm"] : ["build", "prove", "check", "submit", "confirm"];
+const STEPS: Record<Plan["kind"], readonly Step[]> = {
+  faucet: ["ask", "confirm"],
+  deposit: ["sign", "submit", "confirm"],
+  spend: ["build", "prove", "check", "submit", "confirm"],
+};
+
+export const stepsOf = (plan: Plan): readonly Step[] => STEPS[plan.kind];
+
+type FaucetIntent = FaucetPlan["intent"];
+export const offeredIntent = ({ account, asset, amount }: FaucetStatus): FaucetIntent => ({ kind: "faucet", asset, units: BigInt(amount), account });
+export const requestedIntent = ({ account, asset, units }: FaucetRequest): FaucetIntent => ({ kind: "faucet", asset, units: BigInt(units), account });
 
 const quoteRequest = (request: SpendRequest): QuoteRequest =>
   request.kind === "transfer" || request.kind === "merge"
@@ -71,6 +95,29 @@ async function planDeposit(session: Session, intent: DepositPlan["intent"]): Pro
   const { counter, call } = await session.worker.call("prepareDeposit", intent.asset, intent.units.toString());
   const { transaction, networkFee } = await buildDeposit(intent.account, call);
   return { kind: "deposit", intent, transaction, networkFee, counter, inner: call.inner, expiryLedger: ledger + DEPOSIT_EXPIRY_LEDGERS };
+}
+
+async function offeredFunds(): Promise<FaucetStatus> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await fetchFaucet();
+    } catch (error) {
+      if (!isUnavailable(error) || attempt === ASK_ATTEMPTS) throw error;
+    }
+    await pause(WATCH_MILLISECONDS);
+  }
+}
+
+async function planFaucet(session: Session): Promise<FaucetPlan> {
+  let snapshot = await session.sync();
+  if (!snapshot.faucetRequest) {
+    const { account, asset, amount } = await offeredFunds();
+    snapshot = await session.worker.call("requestFaucet", account, asset, amount, snapshot.ledger + FAUCET_EXPIRY_LEDGERS);
+    session.adopt(snapshot);
+  }
+  const { ledger, faucetRequest } = snapshot;
+  if (!faucetRequest) throw new Error("The deposit has already arrived. Check your record.");
+  return { kind: "faucet", intent: requestedIntent(faucetRequest), inner: faucetRequest.inner, expiryLedger: ledger + DEPOSIT_EXPIRY_LEDGERS };
 }
 
 async function checkRecipient(recipient: string, asset: number): Promise<void> {
@@ -121,8 +168,10 @@ async function planSpend(session: Session, intent: SpendPlan["intent"]): Promise
   return { ...plan, request, terms, price, minimumOut };
 }
 
-export const planOperation = (session: Session, intent: Intent): Promise<Plan> =>
-  intent.kind === "deposit" ? planDeposit(session, intent) : planSpend(session, intent);
+export function planOperation(session: Session, intent: Intent): Promise<Plan> {
+  if (intent.kind === "faucet") return planFaucet(session);
+  return intent.kind === "deposit" ? planDeposit(session, intent) : planSpend(session, intent);
+}
 
 type Landed = (event: PublicEvent) => boolean;
 
@@ -130,19 +179,62 @@ function findEvent(snapshot: Snapshot, hasLanded: Landed): PublicEvent | undefin
   return snapshot.events.findLast(hasLanded);
 }
 
-async function watch(session: Session, hasLanded: Landed, expiryLedger: number, onIdle?: () => Promise<void>): Promise<PublicEvent> {
+async function watch(session: Session, hasLanded: Landed, expiryLedger: number, onIdle?: () => Promise<void>, expired = EXPIRED): Promise<PublicEvent> {
   for (let look = 0; look < MAXIMUM_LOOKS; look += 1) {
     const snapshot = await session.sync().catch(() => undefined);
     const event = snapshot && findEvent(snapshot, hasLanded);
     if (event) return event;
     if (snapshot && snapshot.ledger > expiryLedger) {
-      throw new NotLanded("The transaction expired before it reached the pool. Nothing was moved.");
+      throw new NotLanded(expired);
     }
-    if (session.state().phase !== "open") throw new Error("The wallet was locked. It keeps watching once you open it again.");
+    if (session.state().phase !== "open") throw new Error(LOCKED);
     await onIdle?.();
     await pause(WATCH_MILLISECONDS);
   }
   throw new Error("The pool could not be read for a long time. Your record shows the transaction once the connection is back.");
+}
+
+const FAUCET_REFUSALS: Partial<Record<Refusal, string>> = {
+  rate_limited: "The faucet has reached its limit for now. Try again later.",
+  simulation_failed: "The pool does not accept the faucet's deposit right now. Nothing was paid.",
+};
+
+const mayStillPay = (error: unknown): boolean => error instanceof Unreachable || isUnavailable(error);
+
+async function askFaucet(session: Session, { intent, inner }: FaucetPlan): Promise<string | undefined> {
+  let attempts = 0;
+  for (let look = 0; look < MAXIMUM_LOOKS; look += 1) {
+    try {
+      return await requestFunds(intent.asset, inner);
+    } catch (error) {
+      if (error instanceof Refused && error.code === "duplicate_commitment") return undefined;
+      const refusal = error instanceof Refused ? FAUCET_REFUSALS[error.code] : undefined;
+      if (refusal) throw new NotLanded(refusal);
+      if (!mayStillPay(error)) throw error;
+    }
+    const isReconnecting = await session.sync().then(() => false, isOutage);
+    if (session.state().phase !== "open") throw new Error(LOCKED);
+    if (!isReconnecting) attempts += 1;
+    if (attempts === ASK_ATTEMPTS) break;
+    await pause(WATCH_MILLISECONDS);
+  }
+  throw new NotLanded(FAUCET_UNCONFIRMED);
+}
+
+async function runFaucet(session: Session, plan: FaucetPlan, report: Report): Promise<Receipt> {
+  report("ask");
+  let hash = await askFaucet(session, plan);
+  report("confirm");
+  const event = await watch(
+    session,
+    (entry) => entry.operation === "deposit" && entry.inner === plan.inner,
+    plan.expiryLedger,
+    async () => {
+      if (hash && (await hasFailed(hash))) hash = await askFaucet(session, plan);
+    },
+    FAUCET_UNCONFIRMED,
+  );
+  return { transaction: event.transaction, ledger: event.ledger, proof: undefined };
 }
 
 async function runDeposit(session: Session, plan: DepositPlan, report: Report): Promise<Receipt> {
@@ -150,14 +242,16 @@ async function runDeposit(session: Session, plan: DepositPlan, report: Report): 
   const signed = await signWithAccount(plan.transaction.toXDR(), plan.intent.account);
   report("submit");
   await session.worker.call("reserveDeposit", plan.counter, plan.expiryLedger);
-  const hash = await sendSigned(plan.transaction, signed);
+  const delivery = new Delivery(plan.transaction, signed);
+  await delivery.send();
   report("confirm");
   const event = await watch(
     session,
     (entry) => entry.operation === "deposit" && entry.inner === plan.inner,
     plan.expiryLedger,
     async () => {
-      if (await hasFailed(hash)) throw new NotLanded("The transaction failed on the network. Nothing was moved.");
+      await delivery.checkFailure();
+      await delivery.send();
     },
   );
   return { transaction: event.transaction, ledger: event.ledger, proof: undefined };
@@ -220,6 +314,8 @@ async function runSpend(session: Session, plan: SpendPlan, report: Report): Prom
   return deliver(session, proved, report);
 }
 
-export const runOperation = (session: Session, plan: Plan, report: Report): Promise<Receipt> =>
-  plan.kind === "deposit" ? runDeposit(session, plan, report) : runSpend(session, plan, report);
+export function runOperation(session: Session, plan: Plan, report: Report): Promise<Receipt> {
+  if (plan.kind === "faucet") return runFaucet(session, plan, report);
+  return plan.kind === "deposit" ? runDeposit(session, plan, report) : runSpend(session, plan, report);
+}
 

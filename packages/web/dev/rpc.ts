@@ -46,8 +46,26 @@ function invocation(transaction: Transaction): Call {
   };
 }
 
-function accountEntry(key: string, world: World): object {
+const ROOT_SLOT = 1;
+const HEALTHY_AGE_SECONDS = 3;
+const LEDGER_SHIFT = 32n;
+
+function treeEntry(key: string, parsed: xdr.LedgerKeyContractDataArm, world: World): object {
+  const { contract, key: name, durability } = parsed.contractData;
+  const roots = Buffer.concat([Buffer.alloc(world.root.length / 2), bytes(world.root)]);
+  const val = nativeToScVal(
+    { next_index: world.nextIndex, root_slot: ROOT_SLOT, roots },
+    { type: { next_index: ["symbol", "u32"], root_slot: ["symbol", "u32"], roots: ["symbol", "bytes"] } },
+  );
+  const entry = new xdr.LedgerEntryDataContractData(
+    new xdr.ContractDataEntry({ ext: new xdr.ExtensionPointV0(), contract, key: name, durability, val }),
+  );
+  return { key, xdr: entry.toXDR("base64"), lastModifiedLedgerSeq: world.ledger };
+}
+
+function ledgerEntry(key: string, world: World): object {
   const parsed = xdr.LedgerKey.fromXDR(key, "base64");
+  if (parsed.type === "contractData") return treeEntry(key, parsed, world);
   if (parsed.type !== "account") return {};
   const entry = new xdr.LedgerEntryDataAccount(
     new xdr.AccountEntry({
@@ -129,10 +147,14 @@ export function answerRpc(method: string, parameters: Parameters, world: World):
   switch (method) {
     case "getLatestLedger":
       return { id: text(hash("fixture")), protocolVersion: 30, sequence: world.ledger };
+    case "getNetwork":
+      return { passphrase: deployment.network_passphrase, protocolVersion: 30 };
     case "getHealth":
-      return { status: "healthy", latestLedger: world.ledger, oldestLedger: 1, ledgerRetentionWindow: LEDGER_LIFETIME };
+      return { status: "healthy", latestLedger: world.ledger, latestLedgerCloseTime: String(Math.floor(Date.now() / 1_000) - HEALTHY_AGE_SECONDS), oldestLedger: 1, ledgerRetentionWindow: LEDGER_LIFETIME };
+    case "getEvents":
+      return { events: [], cursor: `${BigInt(world.ledger + 1) << LEDGER_SHIFT}-0`, latestLedger: world.ledger };
     case "getLedgerEntries":
-      return { latestLedger: world.ledger, entries: (parameters.keys as string[]).map((key) => accountEntry(key, world)) };
+      return { latestLedger: world.ledger, entries: (parameters.keys as string[]).map((key) => ledgerEntry(key, world)) };
     case "simulateTransaction":
       return simulate(String(parameters.transaction), world);
     case "sendTransaction":

@@ -3,6 +3,11 @@
   "network_passphrase": "Test SDF Network ; September 2015",
   "network_id": "cee0302d59844d32bdca915c8203dd44b33fbb7edc19051ea37abedf28ecd472",
   "rpc_url": "https://soroban-testnet.stellar.org",
+  "rpc_urls": [
+    "https://soroban-testnet.stellar.org",
+    "https://soroban-rpc.testnet.stellar.gateway.fm",
+    "https://rpc.ankr.com/stellar_testnet_soroban"
+  ],
   "pool": "CB45UEWLR7EHETDRQO7QUH666KEIEFISMRDRNVM4JKTHYQBF62NHQBYP",
   "deployed_ledger": 6431118,
   "verifier": "CAO3TZDKULIGWGBQF3AT5R2S6A26D3DUJLGPLTZEDYFBGV3QGY3EAFFH",

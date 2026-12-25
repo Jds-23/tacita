@@ -1,4 +1,5 @@
 pub mod encoding;
+pub mod faucet;
 pub mod indexer;
 pub mod pool;
 pub mod relayer;

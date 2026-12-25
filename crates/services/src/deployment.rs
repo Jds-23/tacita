@@ -20,6 +20,8 @@ pub struct Asset {
 pub struct Deployment {
     pub network_passphrase: String,
     pub rpc_url: String,
+    #[serde(default)]
+    pub rpc_urls: Vec<String>,
     pub pool: String,
     pub deployed_ledger: u32,
     pub verifier: String,
@@ -56,6 +58,14 @@ impl Deployment {
             return Err(DeploymentError::NotTestnet);
         }
         Ok(deployment)
+    }
+
+    pub fn rpc_servers(&self, replacement: Option<&str>) -> Vec<String> {
+        match replacement {
+            Some(urls) => urls.split_whitespace().map(str::to_owned).collect(),
+            None if self.rpc_urls.is_empty() => vec![self.rpc_url.clone()],
+            None => self.rpc_urls.clone(),
+        }
     }
 
     pub fn network(&self) -> [u8; 32] {

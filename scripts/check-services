@@ -2,8 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 scripts/build-contracts pool adapter verifier stub-verifier hostile
-cargo build --release --jobs 3 --package relayer --package indexer --package cli --package services-check
-dependencies="$(cargo tree --package relayer --package indexer --edges normal)"
+cargo build --release --jobs 3 --package relayer --package indexer --package faucet --package cli --package services-check
+dependencies="$(cargo tree --package relayer --package indexer --package faucet --edges normal)"
 if grep -Eq "(^|[^a-z-])(prover|client-prover|proof-system|stub-verifier) v" <<<"$dependencies"; then
   echo "a service depends on the prover or the stub verifier" >&2
   exit 1

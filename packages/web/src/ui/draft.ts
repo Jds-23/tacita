@@ -3,10 +3,12 @@ import { isStellarAddress } from "../chain/stellar";
 import { assetById, assets } from "../config";
 import type { Intent } from "../operation";
 
+export type FormKind = Exclude<Intent["kind"], "faucet">;
+
 const MEMO_BYTES = 36;
 
 export interface Draft {
-  readonly kind: Intent["kind"];
+  readonly kind: FormKind;
   readonly asset: number;
   readonly amount: string;
   readonly assetOut: number;
@@ -22,7 +24,7 @@ export const TOLERANCES = [50, 100, 300] as const;
 
 export const otherAsset = (asset: number): number => assets.find(({ id }) => id !== asset)?.id ?? asset;
 
-export const emptyDraft = (kind: Intent["kind"]): Draft => {
+export const emptyDraft = (kind: FormKind): Draft => {
   const [first] = assets;
   if (!first) throw new Error("the deployment lists no assets");
   return {

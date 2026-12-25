@@ -1,13 +1,14 @@
 import { type FormEvent, type ReactNode, useState } from "react";
 import { formatUnits } from "../amount";
-import { assets } from "../config";
+import { assets, hasFaucet } from "../config";
 import { disclose, shorten } from "../disclosure";
 import type { Intent } from "../operation";
 import type { Session } from "../session";
 import type { Snapshot } from "../wallet/protocol";
 import { CopyButton, Problem, saveFile } from "./common";
-import { type Draft, draftProblem, emptyDraft, toIntent } from "./draft";
+import { type Draft, type FormKind, draftProblem, emptyDraft, toIntent } from "./draft";
 import { Envelope } from "./Envelope";
+import { Faucet } from "./Faucet";
 import { DepositForm, type FormProps, SendForm, SwapForm, WithdrawForm } from "./Forms";
 import { Record } from "./Record";
 import { Review } from "./Review";
@@ -16,17 +17,17 @@ import { Tint } from "./Tint";
 const BALANCE_DECIMALS = 4;
 const ID_LENGTH = 8;
 
-const FORMS: Record<Intent["kind"], { readonly label: string; readonly Form: (props: FormProps) => ReactNode }> = {
+const FORMS: Record<FormKind, { readonly label: string; readonly Form: (props: FormProps) => ReactNode }> = {
   swap: { label: "Swap", Form: SwapForm },
   transfer: { label: "Send", Form: SendForm },
   deposit: { label: "Deposit", Form: DepositForm },
   withdraw: { label: "Withdraw", Form: WithdrawForm },
 };
-const KINDS = Object.keys(FORMS) as Intent["kind"][];
+const KINDS = Object.keys(FORMS) as FormKind[];
 
-function Balances({ snapshot }: { snapshot: Snapshot }) {
+function Balances({ snapshot, isCurrent }: { snapshot: Snapshot; isCurrent: boolean }) {
   return (
-    <section className="balances" aria-label="Sealed balance">
+    <section className="balances" aria-label="Sealed balance" data-current={isCurrent}>
       {assets.map((asset) => {
         const balance = snapshot.balances.find((entry) => entry.asset === asset.id);
         const pending = BigInt(balance?.pending ?? "0");
@@ -34,6 +35,7 @@ function Balances({ snapshot }: { snapshot: Snapshot }) {
           <div key={asset.id} className="balance">
             <span className="field-label">Sealed {asset.code}</span>
             <strong data-balance={asset.code}>{formatUnits(balance?.available ?? "0", asset, BALANCE_DECIMALS)}</strong>
+            {!isCurrent && <span className="hint">{snapshot.ledger > 0 ? `Not current, from ledger ${snapshot.ledger}` : "Not read from the pool yet"}</span>}
             {pending > 0n && <span className="hint">{formatUnits(pending, asset, BALANCE_DECIMALS)} waiting until ledger {snapshot.reservedUntil}</span>}
           </div>
         );
@@ -57,7 +59,7 @@ function Balances({ snapshot }: { snapshot: Snapshot }) {
   );
 }
 
-export function Desk({ session, snapshot }: { session: Session; snapshot: Snapshot }) {
+export function Desk({ session, snapshot, isCurrent }: { session: Session; snapshot: Snapshot; isCurrent: boolean }) {
   const [draft, setDraft] = useState<Draft>(() => emptyDraft(snapshot.balances.length > 0 ? "swap" : "deposit"));
   const [problem, setProblem] = useState<string>();
   const [reviewed, setReviewed] = useState<Intent>();
@@ -67,6 +69,8 @@ export function Desk({ session, snapshot }: { session: Session; snapshot: Snapsh
   };
   const available = BigInt(snapshot.balances.find(({ asset }) => asset === draft.asset)?.available ?? "0");
   const intent = toIntent(draft);
+  const isEmpty = snapshot.balances.every(({ available: free, pending }) => BigInt(free) + BigInt(pending) === 0n);
+  const hasFaucetFirst = hasFaucet && isEmpty;
   const { Form } = FORMS[draft.kind];
   const submit = (event: FormEvent): void => {
     event.preventDefault();
@@ -76,11 +80,12 @@ export function Desk({ session, snapshot }: { session: Session; snapshot: Snapsh
   };
   const finish = (isDone: boolean): void => {
     setReviewed(undefined);
-    if (isDone) change({ amount: "", memo: "" });
+    if (isDone) change({ amount: "", memo: "", ...(reviewed?.kind === "faucet" ? { kind: "swap" } : {}) });
   };
   return (
     <>
-      <Balances snapshot={snapshot} />
+      <Balances snapshot={snapshot} isCurrent={isCurrent} />
+      {hasFaucetFirst && <Faucet isFirst request={snapshot.faucetRequest} onStart={setReviewed} />}
       <div className="work">
         <section className="sheet" aria-label="New transaction">
           <nav className="tabs" aria-label="Kind of transaction">
@@ -90,10 +95,11 @@ export function Desk({ session, snapshot }: { session: Session; snapshot: Snapsh
               </button>
             ))}
           </nav>
+          {hasFaucet && !isEmpty && draft.kind === "deposit" && <Faucet request={snapshot.faucetRequest} onStart={setReviewed} />}
           <form onSubmit={submit} className="stack" noValidate>
             <Form key={draft.kind} draft={draft} available={available} session={session} change={change} />
             {problem && <Problem>{problem}</Problem>}
-            <button type="submit" className="primary">
+            <button type="submit" className={hasFaucetFirst ? "secondary" : "primary"}>
               Review
             </button>
           </form>

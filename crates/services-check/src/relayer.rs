@@ -22,8 +22,8 @@ use crate::world::{
 const CHANNELS: u8 = 2;
 const CHUNK_LEAVES: u32 = 64;
 const LEAVES_IN_FLIGHT: u32 = CHANNELS as u32 * 3;
-const SPEND: u64 = 50_000_000;
-const NOTE: u64 = 1_000_000_000;
+pub const SPEND: u64 = 50_000_000;
+pub const NOTE: u64 = 1_000_000_000;
 const WAIT_LIMIT: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(20);
 const EXPIRED_OFFSET: u64 = 400;
@@ -114,7 +114,7 @@ pub async fn terms(service: &Service, body: &str) -> Terms {
     }
 }
 
-async fn withdraw_terms(service: &Service) -> Terms {
+pub async fn withdraw_terms(service: &Service) -> Terms {
     terms(service, r#"{"operation":"withdraw","asset":1}"#).await
 }
 
@@ -122,11 +122,11 @@ async fn swap_terms(service: &Service) -> Terms {
     terms(service, r#"{"operation":"swap","asset":1}"#).await
 }
 
-async fn sent(site: &Site) -> usize {
+pub async fn sent(site: &Site) -> usize {
     site.mock.run(|ledger| ledger.statistics.sent).await
 }
 
-async fn wait_sent(site: &Site, count: usize) {
+pub async fn wait_sent(site: &Site, count: usize) {
     let started = std::time::Instant::now();
     while sent(site).await < count {
         assert!(started.elapsed() < WAIT_LIMIT, "no transaction was sent");
@@ -134,11 +134,11 @@ async fn wait_sent(site: &Site, count: usize) {
     }
 }
 
-async fn closed_since(site: &Site, start: usize) -> Vec<Closed> {
+pub async fn closed_since(site: &Site, start: usize) -> Vec<Closed> {
     site.mock.run(move |ledger| ledger.closed[start..].to_vec()).await
 }
 
-async fn closed_count(site: &Site) -> usize {
+pub async fn closed_count(site: &Site) -> usize {
     site.mock.run(|ledger| ledger.closed.len()).await
 }
 
@@ -147,7 +147,7 @@ fn spawn_submit(service: &Service, call: &SpendCall) -> tokio::task::JoinHandle<
     tokio::spawn(async move { submit(&url, &call).await })
 }
 
-async fn land(site: &Site, service: &Service, call: &SpendCall) -> Hex32 {
+pub async fn land(site: &Site, service: &Service, call: &SpendCall) -> Hex32 {
     let submitted = submit(&service.url, call)
         .await
         .unwrap_or_else(|code| panic!("the call was refused: {code:?}, {}", service.log()));
@@ -155,7 +155,7 @@ async fn land(site: &Site, service: &Service, call: &SpendCall) -> Hex32 {
     submitted
 }
 
-async fn wait_landed(site: &Site, call: &SpendCall) -> String {
+pub async fn wait_landed(site: &Site, call: &SpendCall) -> String {
     let started = std::time::Instant::now();
     loop {
         let proof = call.spend().proof.0.clone();
@@ -173,7 +173,7 @@ async fn wait_landed(site: &Site, call: &SpendCall) -> String {
     }
 }
 
-async fn wait_closed(site: &Site, count: usize) {
+pub async fn wait_closed(site: &Site, count: usize) {
     let started = std::time::Instant::now();
     while closed_count(site).await < count {
         assert!(started.elapsed() < WAIT_LIMIT, "no transaction was closed");
@@ -181,7 +181,7 @@ async fn wait_closed(site: &Site, count: usize) {
     }
 }
 
-async fn settled(service: &Service, call: &SpendCall) -> Result<Hex32, ErrorCode> {
+pub async fn settled(service: &Service, call: &SpendCall) -> Result<Hex32, ErrorCode> {
     let started = std::time::Instant::now();
     loop {
         let answer = submit(&service.url, call).await;
@@ -193,7 +193,7 @@ async fn settled(service: &Service, call: &SpendCall) -> Result<Hex32, ErrorCode
     }
 }
 
-async fn rival(site: &Site, terms: &Terms, call: &SpendCall) -> SpendCall {
+pub async fn rival(site: &Site, terms: &Terms, call: &SpendCall) -> SpendCall {
     let mut rival = site.withdraw(terms, XLM, SPEND, &site.user.address()).await;
     rival.spend_mut().nullifiers[1] = call.spend().nullifiers[0];
     site.proven(rival)
@@ -701,7 +701,7 @@ pub async fn check_requests(site: &Site) {
     let setup = Setup::new(site, "requests", |_| {}).await;
     let service = setup.start(site).await;
     assert!(service.log().contains(&format!("after {} operations", CHANNELS + 1)));
-    let slow = tokio::spawn(slow_request(service.url.clone()));
+    let slow = tokio::spawn(slow_request(service.url.clone(), SUBMIT_PATH));
     check_quotes(site, &setup, &service).await;
     let spent = check_spends(site, &setup, &service).await;
     check_duplicates(site, &service).await;
@@ -715,10 +715,10 @@ pub async fn check_requests(site: &Site) {
     service.kill().await;
 }
 
-async fn slow_request(url: String) {
+pub async fn slow_request(url: String, path: &str) {
     let address = url.strip_prefix("http://").expect("local URL");
     let mut stream = tokio::net::TcpStream::connect(address).await.expect("connection");
-    let head = format!("POST {SUBMIT_PATH} HTTP/1.1\r\nhost: {address}\r\ncontent-length: 1000\r\n\r\n{{");
+    let head = format!("POST {path} HTTP/1.1\r\nhost: {address}\r\ncontent-length: 1000\r\n\r\n{{");
     stream.write_all(head.as_bytes()).await.expect("head is sent");
     let mut answer = vec![0; 1024];
     let read = tokio::time::timeout(Duration::from_secs(15), stream.read(&mut answer));
@@ -856,7 +856,7 @@ async fn final_answer(service: &Service, call: &SpendCall) -> Result<Hex32, Erro
     }
 }
 
-async fn wait_idle(setup: &Setup) {
+pub async fn wait_idle(setup: &Setup) {
     let started = std::time::Instant::now();
     let journal = rusqlite::Connection::open(&setup.journal_file).expect("journal opens");
     loop {
