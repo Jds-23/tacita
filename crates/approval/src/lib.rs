@@ -10,10 +10,10 @@ use spec::binding::Hash;
 use spec::note::decode_digest;
 use statement::layout::PublicStatement;
 
-pub fn approval(context: &PoolContext, call: &SpendCall) -> Result<Hash, RequestError> {
+pub fn public_statement(context: &PoolContext, call: &SpendCall) -> Result<PublicStatement, RequestError> {
     let spend = call.spend();
     let digest = |value: &Hex32| decode_digest(&value.0).map_err(|_| RequestError::MalformedCall);
-    let statement = PublicStatement {
+    Ok(PublicStatement {
         root: digest(&spend.root)?,
         nullifiers: [digest(&spend.nullifiers[0])?, digest(&spend.nullifiers[1])?],
         commitments: [digest(&spend.commitments[0])?, digest(&spend.commitments[1])?],
@@ -21,6 +21,9 @@ pub fn approval(context: &PoolContext, call: &SpendCall) -> Result<Hash, Request
         withdrawal: spend.withdrawal.0,
         asset: KoalaBear::from_u32(spend.asset),
         binding: limbs(&binding(context, call)?),
-    };
-    Ok(keccak(&statement.to_bytes()))
+    })
+}
+
+pub fn approval(context: &PoolContext, call: &SpendCall) -> Result<Hash, RequestError> {
+    Ok(keccak(&public_statement(context, call)?.to_bytes()))
 }

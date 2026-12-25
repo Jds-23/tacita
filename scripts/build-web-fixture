@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-C target-feature=+simd128"
+export CARGO_PROFILE_RELEASE_STRIP=debuginfo
+cargo build --release --package web-fixture --target wasm32-unknown-unknown --locked
+target/tools/bin/wasm-bindgen target/wasm32-unknown-unknown/release/web_fixture.wasm --target nodejs --remove-name-section --out-dir target/web-fixture

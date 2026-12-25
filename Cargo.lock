@@ -704,6 +704,7 @@ dependencies = [
 name = "client-prover"
 version = "0.1.0"
 dependencies = [
+ "api",
  "approval",
  "client",
  "p3-field",
@@ -4486,6 +4487,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d5a015fe95f3504a94bb1462c717aae75253e39b9dd6c3fb1062c934535c64aa"
 dependencies = [
  "indexmap-nostd",
+]
+
+[[package]]
+name = "web-fixture"
+version = "0.1.0"
+dependencies = [
+ "api",
+ "client",
+ "client-prover",
+ "getrandom 0.4.4",
+ "serde-wasm-bindgen",
+ "spec",
+ "wasm-bindgen",
 ]
 
 [[package]]

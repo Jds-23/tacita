@@ -2,10 +2,13 @@
 
 use core::fmt;
 
+use api::pool::SpendCall;
 pub use approval::approval;
-use client::request::{InputWitness, OutputWitness, Prover, SpendWitness, Statement, limbs};
+use approval::public_statement;
+use client::context::PoolContext;
+use client::request::{InputWitness, OutputWitness, Prover, RequestError, SpendWitness, Statement, limbs};
 use p3_field::PrimeField32;
-use prover::{Input, Membership, Output, ProveError, PublicStatement, Secrets, Witness};
+use prover::{Input, Membership, Output, ProveError, PublicStatement, Secrets, SpendError, Witness};
 
 pub struct SpendProver;
 
@@ -13,6 +16,8 @@ pub struct SpendProver;
 pub enum ProofFailure {
     Prover(ProveError),
     StatementMismatch,
+    Call(RequestError),
+    Rejected(SpendError),
 }
 
 impl fmt::Display for ProofFailure {
@@ -20,6 +25,8 @@ impl fmt::Display for ProofFailure {
         match self {
             Self::Prover(error) => error.fmt(formatter),
             Self::StatementMismatch => formatter.write_str("the prover proved a different statement"),
+            Self::Call(error) => error.fmt(formatter),
+            Self::Rejected(error) => write!(formatter, "the proof does not verify: {error}"),
         }
     }
 }
@@ -62,6 +69,11 @@ fn is_same(expected: &Statement, proved: &PublicStatement) -> bool {
         && proved.withdrawal == expected.withdrawal
         && proved.asset.as_canonical_u32() == expected.asset
         && proved.binding == limbs(&expected.binding)
+}
+
+pub fn verify(context: &PoolContext, call: &SpendCall) -> Result<(), ProofFailure> {
+    let statement = public_statement(context, call).map_err(ProofFailure::Call)?;
+    prover::verify_encoded(&statement.to_bytes(), &call.spend().proof.0).map_err(ProofFailure::Rejected)
 }
 
 impl Prover for SpendProver {

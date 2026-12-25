@@ -1,0 +1,92 @@
+import deployment from "../../../deployments/testnet.json";
+import type { SpendCall } from "../src/wasm/client_wasm.js";
+import { answerRpc } from "./rpc";
+import { EXPIRY_LEDGERS, RELAYER_FEE, Refused, World } from "./world";
+
+const DEFAULT_PORT = 8799;
+const HOST = "127.0.0.1";
+const MAXIMUM_EVENTS = 256;
+const HEADERS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-headers": "*",
+  "access-control-allow-methods": "GET, POST, OPTIONS",
+  "x-fixture": "true",
+};
+
+type Outage = "relayer" | "indexer";
+
+const world = new World();
+const outages = new Set<Outage>();
+const json = (value: unknown, status = 200): Response => Response.json(value, { status, headers: HEADERS });
+
+function quote(operation: unknown, asset: unknown): Response {
+  if (operation !== "transfer" && !deployment.assets.some(({ id }) => id === asset)) throw new Refused("unsupported_asset");
+  return json({
+    relayer: world.relayer,
+    fee: operation === "transfer" ? "0" : RELAYER_FEE.toString(),
+    expiry_ledger: world.ledger + EXPIRY_LEDGERS,
+  });
+}
+
+function events(url: URL): Response {
+  const from = Number(url.searchParams.get("from"));
+  if (from > world.nextIndex) throw new Refused("out_of_range");
+  const limit = Math.min(Number(url.searchParams.get("limit")), MAXIMUM_EVENTS);
+  return json({ next_index: world.nextIndex, events: world.events.filter((event) => event.first_leaf >= from).slice(0, limit) });
+}
+
+async function rpc(request: Request): Promise<Response> {
+  const { id, method, params } = (await request.json()) as { id: number; method: string; params?: Record<string, unknown> };
+  try {
+    return json({ jsonrpc: "2.0", id, result: answerRpc(method, params ?? {}, world) });
+  } catch (error) {
+    return json({ jsonrpc: "2.0", id, error: { code: -32603, message: String(error) } });
+  }
+}
+
+async function control(request: Request): Promise<Response> {
+  const { service, isDown } = (await request.json()) as { service: Outage; isDown: boolean };
+  if (isDown) outages.add(service);
+  else outages.delete(service);
+  return json({ outages: [...outages] });
+}
+
+async function route(request: Request): Promise<Response> {
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: HEADERS });
+  const url = new URL(request.url);
+  if (url.pathname === "/rpc") return rpc(request);
+  if (url.pathname === "/outage") return control(request);
+  const service: Outage = ["/v1/quote", "/v1/submit"].includes(url.pathname) ? "relayer" : "indexer";
+  if (outages.has(service)) return json({ error: "unavailable" }, 503);
+  if (url.pathname === "/v1/quote") {
+    const { operation, asset } = (await request.json()) as { operation: unknown; asset?: unknown };
+    return quote(operation, asset);
+  }
+  if (url.pathname === "/v1/submit") return json({ transaction: world.submit((await request.json()) as SpendCall) });
+  if (url.pathname === "/v1/events") return events(url);
+  if (url.pathname === "/v1/status") {
+    return json({
+      network: deployment.network_id,
+      pool: deployment.pool,
+      ledger: world.ledger,
+      next_index: world.nextIndex,
+      root: world.root,
+    });
+  }
+  return json({ error: "malformed_request" }, 404);
+}
+
+const server = Bun.serve({
+  hostname: HOST,
+  port: Number(process.env.FIXTURE_PORT ?? DEFAULT_PORT),
+  async fetch(request) {
+    try {
+      return await route(request);
+    } catch (error) {
+      if (error instanceof Refused) return json({ error: error.code }, 400);
+      console.error(error);
+      return json({ error: "malformed_request" }, 400);
+    }
+  },
+});
+console.log(`fixture relayer, indexer and RPC on http://${HOST}:${server.port}`);

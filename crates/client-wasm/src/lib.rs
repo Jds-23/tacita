@@ -195,6 +195,14 @@ impl Wallet {
         Ok(())
     }
 
+    #[wasm_bindgen(js_name = verifyProof)]
+    pub fn verify_proof(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "SpendCall")] call: JsValue,
+    ) -> Result<(), Failure> {
+        Ok(client_prover::verify(self.inner.context(), &read::<SpendCall>(call)?)?)
+    }
+
     #[wasm_bindgen(js_name = reserveNotes)]
     pub fn reserve_notes(
         &mut self,

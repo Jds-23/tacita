@@ -1,0 +1,135 @@
+import { describe, formatUnits } from "./amount";
+import { assetById } from "./config";
+import type { Intent, Plan } from "./operation";
+
+export interface Fact {
+  readonly label: string;
+  readonly value: string;
+}
+
+export interface Disclosure {
+  readonly headline: string;
+  readonly visible: readonly Fact[];
+  readonly hidden: readonly Fact[];
+  readonly caution: string | undefined;
+}
+
+const SHORT_LENGTH = 6;
+const PENDING = "Set when you review";
+
+export const shorten = (text: string, length = SHORT_LENGTH): string => `${text.slice(0, length)}…${text.slice(-length)}`;
+
+export const amountLabel = (units: bigint, asset: number): string => (units > 0n ? describe(units, asset) : `Amount of ${assetById(asset).code}`);
+
+const crowdCaution = (crowd: number, asset: number): string => {
+  const code = assetById(asset).code;
+  const pool = crowd === 1 ? `Only 1 public ${code} deposit or swap output` : `At most ${crowd} public ${code} deposits and swap outputs`;
+  return `${pool} can be the source of this money. An unusual amount or quick timing can still point to you.`;
+};
+
+function describeDeposit(intent: Extract<Intent, { kind: "deposit" }>, plan: Plan | undefined): Disclosure {
+  return {
+    headline: "A deposit is public. Privacy starts after it.",
+    visible: [
+      { label: "Your Stellar account", value: intent.account ? shorten(intent.account) : "The account you connect" },
+      { label: "Asset and amount", value: amountLabel(intent.units, intent.asset) },
+      { label: "Time", value: "The ledger it lands in" },
+      ...(plan?.kind === "deposit" ? [{ label: "Highest network fee", value: `${formatUnits(plan.networkFee, assetById(1))} XLM` }] : []),
+    ],
+    hidden: [
+      { label: "Your private address", value: "Never written on chain" },
+      { label: "What you do with it next", value: "Later spends do not name this deposit" },
+    ],
+    caution: "Everyone can see that this account put money into the pool.",
+  };
+}
+
+function describeTransfer(intent: Extract<Intent, { kind: "transfer" }>, plan: Plan | undefined): Disclosure {
+  return {
+    headline: "Outsiders see that someone sent something.",
+    visible: [
+      { label: "That a private transfer happened", value: "Not who made it" },
+      { label: "Time", value: "The ledger it lands in" },
+      { label: "Submitted by", value: plan?.kind === "spend" ? `Relayer ${shorten(plan.terms.relayer)}` : "The relayer's account" },
+    ],
+    hidden: [
+      { label: "Sender", value: "You" },
+      { label: "Recipient", value: intent.recipientId ? shorten(intent.recipientId) : "The address you enter" },
+      { label: "Asset and amount", value: amountLabel(intent.units, intent.asset) },
+      { label: "Memo", value: intent.memo || "None" },
+    ],
+    caution: undefined,
+  };
+}
+
+function describeWithdrawal(intent: Extract<Intent, { kind: "withdraw" }>, plan: Plan | undefined, crowd: number): Disclosure {
+  return {
+    headline: "The money comes out in public. Its past stays sealed.",
+    visible: [
+      { label: "Recipient account", value: intent.recipient ? shorten(intent.recipient) : "The account you enter" },
+      { label: "Asset and amount", value: amountLabel(intent.units, intent.asset) },
+      { label: "Relayer fee", value: plan?.kind === "spend" ? describe(plan.terms.fee, intent.asset) : PENDING },
+      { label: "Time", value: "The ledger it lands in" },
+    ],
+    hidden: [
+      { label: "Who withdrew", value: "You" },
+      { label: "Where the money came from", value: "The note you spend is not named" },
+      { label: "What you have left", value: "Your remaining balance" },
+    ],
+    caution: `${crowdCaution(crowd, intent.asset)} Withdrawing to an account you deposited from links the two.`,
+  };
+}
+
+function describeSwap(intent: Extract<Intent, { kind: "swap" }>, plan: Plan | undefined, crowd: number): Disclosure {
+  const spend = plan?.kind === "spend" ? plan : undefined;
+  return {
+    headline: "Everyone sees the trade. Nobody sees the trader.",
+    visible: [
+      { label: "Sold", value: amountLabel(intent.units, intent.asset) },
+      { label: "Bought", value: spend?.price ? `About ${describe(spend.price.output, intent.assetOut)}` : assetById(intent.assetOut).code },
+      ...(spend?.minimumOut ? [{ label: "Your minimum", value: describe(spend.minimumOut, intent.assetOut) }] : []),
+      { label: "Relayer fee", value: spend ? describe(spend.terms.fee, intent.asset) : PENDING },
+      { label: "Time", value: "The ledger it lands in" },
+    ],
+    hidden: [
+      { label: "Who traded", value: "You" },
+      { label: "Who owns the output", value: "A new sealed note of yours" },
+      { label: "Where the money came from", value: "The note you spend is not named" },
+      { label: "What you have left", value: "Your remaining balance" },
+    ],
+    caution: crowdCaution(crowd, intent.asset),
+  };
+}
+
+function describeMerge(plan: Extract<Plan, { kind: "spend" }>): Disclosure {
+  return {
+    headline: "Outsiders see one private transfer.",
+    visible: [
+      { label: "That a private transfer happened", value: "Not who made it" },
+      { label: "Time", value: "The ledger it lands in" },
+      { label: "Submitted by", value: `Relayer ${shorten(plan.terms.relayer)}` },
+    ],
+    hidden: [
+      { label: "Sender and recipient", value: "Both are you" },
+      { label: "Asset", value: assetById(plan.request.asset).code },
+      { label: "Amount merged", value: "The total of your smaller notes" },
+    ],
+    caution: "Your next step will follow soon after this one. Waiting a while makes the two harder to connect.",
+  };
+}
+
+export function disclose(intent: Intent, crowd: number, plan?: Plan): Disclosure {
+  if (plan?.kind === "spend" && plan.mergesLeft > 0) return describeMerge(plan);
+  switch (intent.kind) {
+    case "deposit":
+      return describeDeposit(intent, plan);
+    case "transfer":
+      return describeTransfer(intent, plan);
+    case "withdraw":
+      return describeWithdrawal(intent, plan, crowd);
+    case "swap":
+      return describeSwap(intent, plan, crowd);
+  }
+}
+
+export const SERVICE_NOTICE = "The relayer, indexer and Stellar RPC server also see your network address and when you connect. The RPC server sees the amounts you ask prices for.";

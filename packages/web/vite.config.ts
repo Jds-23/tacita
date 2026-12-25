@@ -1,0 +1,68 @@
+import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import react from "@vitejs/plugin-react";
+import { type Plugin, defineConfig } from "vite";
+import deployment from "../../deployments/testnet.json" with { type: "json" };
+import { PRODUCT_NAME } from "./src/product";
+
+const TESTNET_PASSPHRASE = "Test SDF Network ; September 2015";
+const LOCAL_RELAYER = "http://127.0.0.1:8702";
+const LOCAL_INDEXER = "http://127.0.0.1:8701";
+const FIXTURE_MODE = "fixture";
+const THEME_SCRIPT = `document.documentElement.dataset.theme=localStorage.getItem("theme")??(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")`;
+
+const repository = fileURLToPath(new URL("../..", import.meta.url));
+const relayerUrl = process.env.WEB_RELAYER_URL ?? LOCAL_RELAYER;
+const indexerUrl = process.env.WEB_INDEXER_URL ?? LOCAL_INDEXER;
+
+function contentPolicy(): string {
+  const scriptHash = createHash("sha256").update(THEME_SCRIPT).digest("base64");
+  const origins = [deployment.rpc_url, relayerUrl, indexerUrl].map((url) => new URL(url).origin);
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'wasm-unsafe-eval' 'sha256-${scriptHash}'`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    `connect-src 'self' ${origins.join(" ")}`,
+    "worker-src 'self'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+  ].join("; ");
+}
+
+function page(isBuild: boolean): Plugin {
+  return {
+    name: "page",
+    transformIndexHtml: {
+      order: "pre",
+      handler: (html) => ({
+        html: html.replaceAll("%PRODUCT_NAME%", PRODUCT_NAME),
+        tags: [
+          ...(isBuild
+            ? [{ tag: "meta", attrs: { "http-equiv": "Content-Security-Policy", content: contentPolicy() }, injectTo: "head-prepend" as const }]
+            : []),
+          { tag: "script", children: THEME_SCRIPT, injectTo: "head" as const },
+        ],
+      }),
+    },
+  };
+}
+
+export default defineConfig(({ command, mode }) => {
+  if (deployment.network_passphrase !== TESTNET_PASSPHRASE) throw new Error("this prototype only runs on testnet");
+  const isBuild = command === "build";
+  if (isBuild && mode !== "production") throw new Error("only production mode can be built");
+  return {
+    base: "./",
+    plugins: [react(), page(isBuild)],
+    define: {
+      __FIXTURE__: JSON.stringify(!isBuild && mode === FIXTURE_MODE),
+      __RELAYER_URL__: JSON.stringify(relayerUrl),
+      __INDEXER_URL__: JSON.stringify(indexerUrl),
+    },
+    worker: { format: "es" },
+    server: { host: "127.0.0.1", port: 5180, fs: { allow: [repository] } },
+    build: { target: "es2022", chunkSizeWarningLimit: 1500 },
+  };
+});
