@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+stellar contract build --package verifier --profile contract
+cargo build --release --package bench
+cargo run --release --package bench -- check target/wasm32v1-none/contract/verifier.wasm
+cargo build --release --package browser --target wasm32-unknown-unknown
+node scripts/browser.mjs target/wasm32-unknown-unknown/release/browser.wasm
+cargo fmt --all --check

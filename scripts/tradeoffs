@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+stellar contract build --package verifier --profile contract --features tunable --out-dir target/tunable
+stellar contract build --package verifier --profile contract --features baseline --out-dir target/baseline
+cargo run --release --package bench -- tradeoffs target/tunable/verifier.wasm target/baseline/verifier.wasm

@@ -1,0 +1,21 @@
+verifier wasm_bytes=129271
+poseidon2 permutation matches plonky3
+security bits: proven=111 conjectured=128 refuted_capacity_formula=128 hiding_rows_required=68
+constraint audit: constrained_cells=22447 constrained_public_values=49
+accept two inputs with withdrawal: cpu_instructions=168611020 memory_bytes=2230232 proof_bytes=80918 public_bytes=260 prove_ms=146
+accept deposit with two dummy inputs: cpu_instructions=168753934 memory_bytes=2231912 proof_bytes=81078 public_bytes=260 prove_ms=150
+accept private transfer with one dummy input: cpu_instructions=169091300 memory_bytes=2236840 proof_bytes=81622 public_bytes=260 prove_ms=162
+reject proof with one flipped bit: 96 positions
+reject proof with one changed public value: 65 positions
+reject malformed encodings: 7 cases
+reject inflated output: violated_constraints=4
+reject wrapped balance: violated_constraints=1
+reject note outside the tree: violated_constraints=2
+reject foreign output asset: violated_constraints=1
+reject dummy with value: violated_constraints=5
+check passed
+wasm prove milliseconds=692 proof bytes=81398
+wasm prove milliseconds=629 proof bytes=79702
+wasm prove milliseconds=577 proof bytes=79926
+wasm prove milliseconds=735 proof bytes=82678
+wasm prove milliseconds=644 proof bytes=81078

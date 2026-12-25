@@ -1,0 +1,25 @@
+[package]
+name = "proof-system"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+host-hash = ["dep:soroban-sdk"]
+native-hash = ["dep:p3-keccak"]
+
+[dependencies]
+soroban-sdk = { workspace = true, optional = true }
+p3-keccak = { workspace = true, optional = true }
+rand = { workspace = true }
+p3-air = { workspace = true }
+p3-challenger = { workspace = true }
+p3-commit = { workspace = true }
+p3-dft = { workspace = true }
+p3-field = { workspace = true }
+p3-fri = { workspace = true }
+p3-koala-bear = { workspace = true }
+p3-matrix = { workspace = true }
+p3-merkle-tree = { workspace = true }
+p3-symmetric = { workspace = true }
+p3-uni-stark = { workspace = true }

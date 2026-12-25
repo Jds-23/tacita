@@ -1,0 +1,18 @@
+[package]
+name = "verifier"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+baseline = []
+tunable = ["dep:p3-field"]
+
+[dependencies]
+soroban-sdk = { workspace = true, features = ["alloc"] }
+statement = { path = "../../crates/statement" }
+proof-system = { path = "../../crates/proof-system", features = ["host-hash"] }
+p3-field = { workspace = true, optional = true }

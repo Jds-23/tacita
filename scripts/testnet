@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+identity="${STELLAR_IDENTITY:-plonky3-spike}"
+output=testnet-output
+stellar keys address "$identity" >/dev/null 2>&1 || stellar keys generate "$identity" --network testnet --fund
+cargo run --release --package bench -- export "$output"
+contract="$(stellar contract deploy --wasm target/wasm32v1-none/contract/verifier.wasm --source "$identity" --network testnet)"
+echo "contract $contract"
+invoke() {
+  stellar contract invoke --id "$contract" --source "$identity" --network testnet --send=yes -- \
+    verify --public_values "$(cat "$output/public.hex")" --proof "$(cat "$output/$1.hex")"
+}
+invoke proof
+if invoke tampered; then
+  echo "tampered proof was accepted" >&2
+  exit 1
+fi
+echo "testnet passed"

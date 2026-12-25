@@ -1,0 +1,15 @@
+[package]
+name = "browser"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+statement = { path = "../statement" }
+fixture = { path = "../fixture" }
+proof-system = { path = "../proof-system", features = ["native-hash"] }
+rand = { workspace = true }
+p3-uni-stark = { workspace = true }

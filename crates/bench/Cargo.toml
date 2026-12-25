@@ -1,0 +1,18 @@
+[package]
+name = "bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+statement = { path = "../statement" }
+fixture = { path = "../fixture" }
+proof-system = { path = "../proof-system", features = ["native-hash"] }
+rand = { workspace = true, features = ["sys_rng"] }
+p3-air = { workspace = true }
+p3-field = { workspace = true }
+p3-koala-bear = { workspace = true }
+p3-matrix = { workspace = true }
+p3-uni-stark = { workspace = true }
+p3-symmetric = { workspace = true }

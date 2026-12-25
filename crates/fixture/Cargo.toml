@@ -1,0 +1,11 @@
+[package]
+name = "fixture"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+statement = { path = "../statement" }
+rand = { workspace = true }
+p3-field = { workspace = true }
+p3-koala-bear = { workspace = true }

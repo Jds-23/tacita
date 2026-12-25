@@ -1,0 +1,69 @@
+# pqswap frozen interface
+
+Working name. `crates/spec` and `vectors/spec.json` are the source of truth for formulas and bytes. This file overrides `spike-notes/PROTOCOL.md`, which used another field, hash, tree and proof system; its reasoning still applies. Only the coordinator edits this file or `crates/spec`.
+
+## Relation (STARK, KoalaBear, Poseidon2 width 16)
+
+Two inputs, two outputs, depth 32. Public values: the existing 65-element layout in `crates/statement/src/layout.rs`.
+
+- `authority = H(TAG_AUTHORITY, spend_key)`; `owner = H(H(TAG_OWNER, authority), nullifier_key)`
+- `inner = H(H(TAG_COMMITMENT, owner), blinding)`; `commitment = H(inner, value_block(value, asset))`
+- `nullifier = H(H(TAG_NULLIFIER, nullifier_key), commitment)`
+- Real inputs are in the tree at `root`. Dummy inputs have value 0 and skip membership.
+- All four values are 64-bit. Inputs + public deposit = outputs + public withdrawal.
+- One hidden asset for all four notes. It equals the public asset whenever a public amount is nonzero.
+- 256-bit `binding` is absorbed by the transcript.
+
+The spike circuit has a different note order and one key. It must be changed to this relation.
+
+## Contract rules
+
+- Deposits need no proof, so the pool always sets the public deposit to 0. Public asset is 0 exactly when withdrawal is 0. Asset 0 is reserved.
+- The pool builds every public value itself from typed arguments and its own state, and rebuilds `binding = keccak256(Context::encode())`. It never accepts a binding from the caller. Binding limbs are 16 big-endian u16 values, in order.
+- Digests on the wire are `spec::note::encode_digest` (32 bytes, little-endian u32, canonical only).
+- Addresses in the binding are 56-byte strkey text, G or C only. `network` is the ledger network ID.
+- The two nullifiers of a spend differ from each other and from every stored one. Nullifiers are persistent entries.
+- **A commitment already in the tree is rejected.** Identical notes share one nullifier, so a duplicate would be unspendable. Commitments are persistent entries holding the leaf index.
+- Tree: depth 32, empty leaf all zero, append-only. At most one stored root per ledger, last 256 kept.
+- Relayer must authorize. Current ledger must not exceed `expiry_ledger`. Fee must be below withdrawal.
+- Transfers: withdrawal, fee and asset are 0.
+- Nullifiers are stored before any token or adapter call. Any failure reverts everything.
+- Swap: `sold = withdrawal - fee`; the sold balance falls by exactly `withdrawal` in total; `got`, the measured rise in the bought asset, is at least `minimum_out`, above 0 and below 2^64; the pool completes and inserts `commitment(inner_out, got, asset_out)`.
+- `held[asset]` tracks deposits and limits withdrawals.
+- Admin may list assets and adapters and pause deposits and swaps. Admin may not pause withdrawals or transfers, move funds, or replace the verifier. No upgrade function.
+
+## Pool interface
+
+```rust
+initialize through __constructor(admin, verifier)
+deposit(from: Address, asset: u32, amount: u64, inner: BytesN<32>) -> u32
+transfer(spend: Spend, envelopes: (Bytes, Bytes)) -> u32
+withdraw(spend: Spend, recipient: Address) -> u32
+swap(spend: Spend, order: Order) -> u64
+
+struct Spend { proof: Bytes, root: BytesN<32>, nullifiers: (BytesN<32>, BytesN<32>), commitments: (BytesN<32>, BytesN<32>),
+               withdrawal: u64, asset: u32, expiry_ledger: u32, relayer: Address, fee: u64 }
+struct Order { adapter: Address, asset_out: u32, minimum_out: u64, inner_out: BytesN<32>, route: Bytes }
+
+views: root, is_known_root(root), next_index, is_spent(nullifier), leaves(chunk), asset(id), asset_count, held(id), verifier
+verifier.verify(public_values: Bytes, proof: Bytes)
+adapter.swap(token_in: Address, token_out: Address, amount_in: u64, minimum_out: u64, route: Bytes, pool: Address)
+```
+
+Binding bodies (`crates/spec/src/binding.rs`), each hashed with keccak256: transfer is the two envelope hashes, withdraw is the recipient, swap is `swap_body` with `route_hash = keccak256(route)`. Envelope hashes are keccak256.
+
+Events carry everything a wallet or indexer needs: operation, first leaf index, all inserted commitments, nullifiers, envelopes for transfers; `inner`, asset and amount for deposits; `inner_out`, both assets, withdrawal, fee and `got` for swaps.
+
+## Notes and keys
+
+- Seed: 32 random bytes, never derived from a wallet signature. HKDF-SHA256, salt `network_id || pool strkey`, labels `spend`, `nullifier`, `blinding` and `encryption`. Field keys are 64 bytes through `reduce_digest`.
+- Envelope: HPKE base mode, X-Wing (ML-KEM-768 + X25519), HKDF-SHA256, ChaCha20-Poly1305. `info = "pqswap/note/v1" || network_id || pool strkey`, `aad = commitment`. Plaintext, 81 bytes: version u8, asset u32 BE, value u64 BE, blinding 32, memo 36. Ciphertext 1120 + 97 = 1217 bytes. The pool rejects any other length.
+- Address: `owner (32) || X-Wing public key (1216)`; its ID is SHA-256 of `"pqswap/address/v1"` and those bytes.
+- Deposit, change and swap outputs go to oneself with blindings derived from the seed (`label || first nullifier || output index`, or `deposit || counter`), so they need no envelope.
+- Recipients recompute the commitment and ignore any mismatch silently.
+- Holding `authority`, `nullifier_key`, the blinding key and the decryption key views everything and cannot spend.
+- Output order in transfers is random.
+
+## Honest claims
+
+Swaps hide who traded, not the assets, amounts or time. Unaudited testnet prototype. 111-bit proven classical soundness by Plonky3's calculator; quantum figure is lower. Stellar account signatures and consensus are not post-quantum. Gloam built the earlier post-quantum pool on Stellar and is credited.
