@@ -14,5 +14,6 @@ x-wing = { version = "=0.1.1", features = ["hazmat", "zeroize"] }
 p3-field = { workspace = true }
 p3-koala-bear = { workspace = true }
 rand = { workspace = true }
+serde = "1"
 serde_json = "1"
 sha3 = "=0.12.0"
