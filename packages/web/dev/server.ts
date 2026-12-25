@@ -1,11 +1,12 @@
 import deployment from "../../../deployments/testnet.json";
 import type { SpendCall } from "../src/wasm/client_wasm.js";
 import { answerRpc } from "./rpc";
-import { EXPIRY_LEDGERS, RELAYER_FEE, Refused, World } from "./world";
+import { EXPIRY_LEDGERS, FAUCET_AMOUNT, FAUCET_ASSET, RELAYER_FEE, Refused, World } from "./world";
 
 const DEFAULT_PORT = 8799;
 const HOST = "127.0.0.1";
 const MAXIMUM_EVENTS = 256;
+const FAUCET_DEPOSITS = 90;
 const HEADERS = {
   "access-control-allow-origin": "*",
   "access-control-allow-headers": "*",
@@ -13,7 +14,7 @@ const HEADERS = {
   "x-fixture": "true",
 };
 
-type Outage = "relayer" | "submit" | "indexer";
+type Outage = "relayer" | "submit" | "indexer" | "faucet" | "faucetLimit" | "faucetAnswer";
 
 const world = new World();
 const outages = new Set<Outage>();
@@ -33,6 +34,24 @@ function events(url: URL): Response {
   if (from > world.nextIndex) throw new Refused("out_of_range");
   const limit = Math.min(Number(url.searchParams.get("limit")), MAXIMUM_EVENTS);
   return json({ next_index: world.nextIndex, events: world.events.filter((event) => event.first_leaf >= from).slice(0, limit) });
+}
+
+async function faucet(request: Request): Promise<Response> {
+  if (outages.has("faucet")) return json({ error: "unavailable" }, 503);
+  if (request.method === "GET") {
+    return json({
+      network: deployment.network_id,
+      pool: deployment.pool,
+      account: world.faucet,
+      asset: FAUCET_ASSET,
+      amount: FAUCET_AMOUNT.toString(),
+      remaining: FAUCET_DEPOSITS,
+    });
+  }
+  if (outages.has("faucetAnswer")) return json({ error: "unavailable" }, 503);
+  if (outages.has("faucetLimit")) return json({ error: "rate_limited" }, 429);
+  const { asset, inner } = (await request.json()) as { asset: number; inner: string };
+  return json({ transaction: world.give(asset, inner) });
 }
 
 async function rpc(request: Request): Promise<Response> {
@@ -56,6 +75,7 @@ async function route(request: Request): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === "/rpc") return rpc(request);
   if (url.pathname === "/outage") return control(request);
+  if (url.pathname === "/v1/faucet") return faucet(request);
   const service: Outage = ["/v1/quote", "/v1/submit"].includes(url.pathname) ? "relayer" : "indexer";
   if (outages.has(service)) return json({ error: "unavailable" }, 503);
   if (url.pathname === "/v1/quote") {
@@ -90,4 +110,4 @@ const server = Bun.serve({
     }
   },
 });
-console.log(`fixture relayer, indexer and RPC on http://${HOST}:${server.port}`);
+console.log(`fixture relayer, faucet, indexer and RPC on http://${HOST}:${server.port}`);

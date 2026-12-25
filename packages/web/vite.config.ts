@@ -9,12 +9,14 @@ import { PRODUCT_NAME } from "./src/product.ts";
 const TESTNET_PASSPHRASE = "Test SDF Network ; September 2015";
 const LOCAL_RELAYER = "http://127.0.0.1:8702";
 const LOCAL_INDEXER = "http://127.0.0.1:8701";
+const LOCAL_FAUCET = "http://127.0.0.1:8703";
 const FIXTURE_MODE = "fixture";
 const THEME_SCRIPT = `document.documentElement.dataset.theme=localStorage.getItem("theme")??(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")`;
 
 const repository = fileURLToPath(new URL("../..", import.meta.url));
 const relayerUrl = process.env.WEB_RELAYER_URL ?? LOCAL_RELAYER;
 const indexerUrl = process.env.WEB_INDEXER_URL ?? LOCAL_INDEXER;
+const faucetUrl = process.env.WEB_FAUCET_URL ?? LOCAL_FAUCET;
 
 function testRunTransaction(step: string): string {
   const hash = testRun.find((entry) => entry.step === step)?.measured?.hash;
@@ -24,7 +26,7 @@ function testRunTransaction(step: string): string {
 
 function contentPolicy(): string {
   const scriptHash = createHash("sha256").update(THEME_SCRIPT).digest("base64");
-  const origins = [...deployment.rpc_urls, relayerUrl, indexerUrl].map((url) => new URL(url).origin);
+  const origins = [...deployment.rpc_urls, relayerUrl, indexerUrl, faucetUrl].filter((url) => url !== "").map((url) => new URL(url).origin);
   return [
     "default-src 'self'",
     `script-src 'self' 'wasm-unsafe-eval' 'sha256-${scriptHash}'`,
@@ -71,6 +73,7 @@ export default defineConfig(({ command, mode }) => {
       }),
       __RELAYER_URL__: JSON.stringify(relayerUrl),
       __INDEXER_URL__: JSON.stringify(indexerUrl),
+      __FAUCET_URL__: JSON.stringify(faucetUrl),
     },
     worker: { format: "es" },
     server: { host: "127.0.0.1", port: 5180, fs: { allow: [repository] } },

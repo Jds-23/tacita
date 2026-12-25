@@ -25,6 +25,8 @@ export const LEDGER_MILLISECONDS = 1_500;
 export const RELAYER_FEE = 20_000n;
 export const EXPIRY_LEDGERS = 120;
 const UNIT = 10_000_000n;
+export const FAUCET_ASSET = 1;
+export const FAUCET_AMOUNT = 100n * UNIT;
 const FUNDED = 10_000n * UNIT;
 const FEE_NUMERATOR = 997n;
 const FEE_DENOMINATOR = 1_000n;
@@ -41,6 +43,7 @@ export type Refusal =
   | "nullifier_spent"
   | "duplicate_commitment"
   | "simulation_failed"
+  | "rate_limited"
   | "out_of_range";
 
 export class Refused extends Error {
@@ -62,6 +65,8 @@ function requireThat(condition: boolean, code: Refusal): asserts condition {
 
 export class World {
   readonly relayer = Keypair.random().publicKey();
+  readonly faucet = Keypair.random().publicKey();
+  readonly #given = new Map<string, string>();
   readonly events: PoolEvent[] = [];
   readonly #ledger = new wasm.FixtureLedger(deployment.network_id, deployment.pool, deployment.verifier);
   readonly #roots: string[] = [];
@@ -118,6 +123,17 @@ export class World {
     this.#balances.set(`${from}/${asset}`, this.balance(from, asset) - amount);
     this.#deposit(asset, amount, inner, transaction);
     this.#settle(transaction);
+  }
+
+  give(asset: number, inner: string): string {
+    requireThat(asset === FAUCET_ASSET, "unsupported_asset");
+    requireThat(wasm.FixtureLedger.isDigest(inner), "malformed_request");
+    const known = this.#given.get(inner);
+    if (known) return known;
+    const transaction = randomBytes(32).toString("hex");
+    this.deposit(this.faucet, asset, FAUCET_AMOUNT, inner, transaction);
+    this.#given.set(inner, transaction);
+    return transaction;
   }
 
   isKnownAccount(account: string): boolean {

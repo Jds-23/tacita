@@ -846,6 +846,22 @@ textarea {
   outline-offset: 2px;
 }
 
+.faucet {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+
+.faucet p {
+  max-width: 62ch;
+}
+
+.sheet > .faucet {
+  margin-bottom: 24px;
+  padding-bottom: 24px;
+  border-bottom: 1px solid var(--line);
+}
+
 .account {
   display: grid;
   gap: 8px;

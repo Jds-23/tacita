@@ -22,6 +22,7 @@ type Stage =
 const BYTES_PER_KILOBYTE = 1_000;
 
 const STEP_LABELS: Record<Step, string> = {
+  ask: "The faucet signs and sends the deposit",
   build: "Choose notes and build the statement",
   prove: "Create the proof in this browser",
   check: "Check the proof before it leaves",
@@ -31,13 +32,23 @@ const STEP_LABELS: Record<Step, string> = {
 };
 
 const ACTIONS: Record<Intent["kind"], string> = {
+  faucet: "Get test funds",
   deposit: `Sign in ${WALLET_NAME}`,
   transfer: "Prove and send",
   withdraw: "Prove and withdraw",
   swap: "Prove and swap",
 };
 
-const DONE: Record<Intent["kind"], string> = { deposit: "Deposited", transfer: "Sent", withdraw: "Withdrawn", swap: "Swapped" };
+const ASKING_RELAYER = "Checking the pool and asking the relayer for its terms…";
+const PLANNING: Record<Intent["kind"], string> = {
+  faucet: "Checking the faucet and the pool…",
+  deposit: "Checking the account and the pool…",
+  transfer: ASKING_RELAYER,
+  withdraw: ASKING_RELAYER,
+  swap: ASKING_RELAYER,
+};
+
+const DONE: Record<Intent["kind"], string> = { faucet: "Received", deposit: "Deposited", transfer: "Sent", withdraw: "Withdrawn", swap: "Swapped" };
 
 const mergesLeft = (plan: Plan): number => (plan.kind === "spend" ? plan.mergesLeft : 0);
 
@@ -54,17 +65,17 @@ function outcomeOf(plan: Plan, receipt: Receipt, snapshot: Snapshot): string {
   return `${DONE[kind]} ${describe(units, asset)}`;
 }
 
-function titleOf(stage: Stage, snapshot: Snapshot): string {
+function titleOf(stage: Stage, snapshot: Snapshot, isFaucet: boolean): string {
   switch (stage.kind) {
     case "planning":
     case "ready":
-      return "Before you confirm";
+      return isFaucet ? "Getting test funds" : "Before you confirm";
     case "running":
-      return "Working";
+      return isFaucet ? "Getting test funds" : "Working";
     case "done":
       return outcomeOf(stage.plan, stage.receipt, snapshot);
     case "failed":
-      return "It did not go through";
+      return isFaucet ? "Not received yet" : "It did not go through";
     case "waiting":
       return "Waiting, not confirmed";
   }
@@ -132,13 +143,17 @@ interface ReviewProps {
 
 export function Review({ session, snapshot, intent, onClose }: ReviewProps) {
   const [stage, setStage] = useState<Stage>({ kind: "planning" });
+  const isFaucet = intent.kind === "faucet";
 
   const retry = useRef<ReturnType<typeof setTimeout>>(undefined);
   const isOpen = useRef(true);
 
   const attempt = (): void => {
     planOperation(session, intent).then(
-      (ready) => setStage({ kind: "ready", plan: ready }),
+      (ready) => {
+        if (!isFaucet) return setStage({ kind: "ready", plan: ready });
+        if (isOpen.current) void run(ready, (report) => runOperation(session, ready, report));
+      },
       (error: unknown) => {
         if (!isOutage(error)) return setStage({ kind: "failed", error });
         if (!isOpen.current) return;
@@ -178,14 +193,14 @@ export function Review({ session, snapshot, intent, onClose }: ReviewProps) {
   };
 
   const close = (): void => onClose(stage.kind === "done" || stage.kind === "running" || stage.kind === "waiting");
-  const title = titleOf(stage, snapshot);
+  const title = titleOf(stage, snapshot, isFaucet);
   if (stage.kind === "failed") {
     return (
       <Dialog title={title} onClose={close}>
         <div className="stack">
           <Problem>{messageOf(stage.error)}</Problem>
           <button type="button" className="primary" onClick={plan}>
-            Review again
+            {isFaucet ? "Try again" : "Review again"}
           </button>
         </div>
       </Dialog>
@@ -195,7 +210,7 @@ export function Review({ session, snapshot, intent, onClose }: ReviewProps) {
   const merges = planned ? mergesLeft(planned) : 0;
   const disclosure = disclose(intent, snapshot.crowd[intent.asset] ?? 0, planned);
   return (
-    <Dialog title={title} isWide isBusy={stage.kind === "running" && stage.step !== "confirm"} onClose={close}>
+    <Dialog title={title} isWide isBusy={stage.kind === "running" && stage.step !== "confirm" && !isFaucet} onClose={close}>
       <div className="review-body" data-stage={stage.kind}>
         <Envelope
           disclosure={stage.kind === "done" ? settleDisclosure(disclosure, stage.receipt.ledger, boughtIn(stage.receipt, snapshot)) : disclosure}
@@ -204,7 +219,7 @@ export function Review({ session, snapshot, intent, onClose }: ReviewProps) {
         />
         <div className="review-side">
           {stage.kind === "planning" && (
-            <p role="status">{stage.isReconnecting ? `${RECONNECTING}. This continues by itself.` : intent.kind === "deposit" ? "Checking the account and the pool…" : "Checking the pool and asking the relayer for its terms…"}</p>
+            <p role="status">{stage.isReconnecting ? `${RECONNECTING}. This continues by itself.` : PLANNING[intent.kind]}</p>
           )}
           {stage.kind === "ready" && merges > 0 && (
             <p>

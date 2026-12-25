@@ -1,4 +1,4 @@
-export type ServiceName = "relayer" | "indexer" | "Stellar RPC";
+export type ServiceName = "relayer" | "indexer" | "faucet" | "Stellar RPC";
 
 export type Refusal =
   | "malformed_request"

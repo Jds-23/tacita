@@ -167,6 +167,11 @@ async function depositFrom(ask: Ask, owner: string, call: DepositCall): Promise<
   return { transaction, networkFee: BigInt(transaction.fee) };
 }
 
+export async function hasFailed(hash: string): Promise<boolean> {
+  const answer = await onOneServer((ask) => ask((server) => server._getTransaction(hash))).catch(() => undefined);
+  return answer?.status === rpc.Api.GetTransactionStatus.FAILED;
+}
+
 export class Delivery {
   readonly hash: string;
   readonly #signed: Transaction;
@@ -191,8 +196,7 @@ export class Delivery {
   }
 
   async checkFailure(): Promise<void> {
-    const answer = await onOneServer((ask) => ask((server) => server._getTransaction(this.hash))).catch(() => undefined);
-    if (answer?.status === rpc.Api.GetTransactionStatus.FAILED) throw new NotLanded("The transaction failed on the network. Nothing was moved.");
+    if (await hasFailed(this.hash)) throw new NotLanded("The transaction failed on the network. Nothing was moved.");
   }
 
   async #offer(ask: Ask): Promise<rpc.Api.SendTransactionStatus> {
