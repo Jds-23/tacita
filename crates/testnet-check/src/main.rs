@@ -24,10 +24,10 @@ use stellar_xdr::ScVal;
 use crate::chain::{Account, Call, Chain};
 use crate::values::{account, approval, arguments, bytes, event, function, list, wide};
 
-const USER: &str = "pqswap-user";
-const RELAYER: &str = "pqswap-relayer";
-const ATTACKER: &str = "pqswap-attacker";
-const ADMIN: &str = "pqswap-admin";
+const USER: &str = "tacita-user";
+const RELAYER: &str = "tacita-relayer";
+const ATTACKER: &str = "tacita-attacker";
+const ADMIN: &str = "tacita-admin";
 const XLM: u32 = 1;
 const TOKEN: u32 = 2;
 const DEPOSIT: u64 = 500_000_000;

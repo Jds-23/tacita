@@ -2,10 +2,10 @@
 
 use soroban_sdk::{Bytes, Env, contract, contracterror, contractimpl, contractmeta};
 
-pub const STUB_MARKER: &str = "PQSWAP_STUB_VERIFIER_DO_NOT_RELEASE";
+pub const STUB_MARKER: &str = "TACITA_STUB_VERIFIER_DO_NOT_RELEASE";
 pub const PROOF_PREFIX_BYTES: u32 = 32;
 
-contractmeta!(key = "stub", val = "PQSWAP_STUB_VERIFIER_DO_NOT_RELEASE");
+contractmeta!(key = "stub", val = "TACITA_STUB_VERIFIER_DO_NOT_RELEASE");
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
