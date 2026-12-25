@@ -37,11 +37,17 @@ need lsof "Install it with your package manager"
 if [ ! -d "$(rustc --print sysroot)/lib/rustlib/wasm32-unknown-unknown" ]; then
   fail "the Rust target for the browser is missing. Run: rustup target add wasm32-unknown-unknown"
 fi
-rpc="$(jq -er .rpc_url "$PQSWAP_DEPLOYMENT")"
 pool="$(jq -er .pool "$PQSWAP_DEPLOYMENT")"
 export PQSWAP_INDEXER_DATABASE="${PQSWAP_INDEXER_DATABASE:-.services/indexer-$pool.sqlite}"
-curl --silent --fail --max-time 15 --output /dev/null --header 'content-type: application/json' \
-  --data '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' "$rpc" || fail "Stellar testnet does not answer at $rpc. Check the network connection."
+stellar_answers() {
+  local rpc
+  for rpc in $(jq -er '(.rpc_urls // [.rpc_url])[]' "$PQSWAP_DEPLOYMENT"); do
+    curl --silent --fail --max-time 10 --output /dev/null --header 'content-type: application/json' \
+      --data '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' "$rpc" && return 0
+  done
+  return 1
+}
+stellar_answers || fail "no Stellar testnet RPC server answers. Check the network connection."
 
 is_taken() { lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }
 indexer_answers() {
