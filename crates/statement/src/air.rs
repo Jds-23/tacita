@@ -7,12 +7,14 @@ use p3_koala_bear::{
     KOALABEAR_POSEIDON2_RC_16_EXTERNAL_FINAL, KOALABEAR_POSEIDON2_RC_16_EXTERNAL_INITIAL,
     KOALABEAR_POSEIDON2_RC_16_INTERNAL, KoalaBear,
 };
+use spec::hash::{DIGEST_ELEMENTS, PERMUTATION_WIDTH, State, external_layer, internal_layer};
+use spec::note::{LIMB_BITS, VALUE_LIMBS};
 
-use crate::hash::{DIGEST_ELEMENTS, PERMUTATION_WIDTH, State, external_layer, internal_layer};
 use crate::layout::*;
 use crate::schedule::*;
 
 pub const CONSTRAINT_DEGREE: usize = 3;
+pub const QUOTIENT_CHUNKS: usize = 8;
 pub const CARRY_BITS: usize = 3;
 pub const CARRY_OFFSET: u32 = 1 << (CARRY_BITS - 1);
 pub const CARRIES: usize = VALUE_LIMBS - 1;
@@ -185,32 +187,29 @@ fn eval_full_round<AB: AirBuilder<F = KoalaBear>>(
 fn eval_chaining<AB: AirBuilder<F = KoalaBear>>(builder: &mut AB, row: &Row<'_, AB>) {
     let initial = row.periodic(PERIODIC_INITIAL);
     let mut tag = row.periodic(PERIODIC_TAG);
+    let register_load = row.periodic(PERIODIC_KEY_COPY) + row.periodic(PERIODIC_OWNER_RECALL);
     let output_links = [
-        (PERIODIC_CHAIN_LEFT, COLUMN_LEFT),
-        (PERIODIC_CHAIN_RIGHT, COLUMN_RIGHT),
-        (PERIODIC_KEY_COPY, COLUMN_REGISTER),
+        (row.periodic(PERIODIC_CHAIN_LEFT), COLUMN_LEFT),
+        (row.periodic(PERIODIC_CHAIN_RIGHT), COLUMN_RIGHT),
+        (register_load, COLUMN_REGISTER),
     ];
     let copy_links = [
-        (PERIODIC_KEY_COPY, COLUMN_RIGHT),
-        (PERIODIC_REGISTER_HOLD, COLUMN_REGISTER),
+        (PERIODIC_KEY_COPY, COLUMN_RIGHT, COLUMN_RIGHT),
+        (PERIODIC_OWNER_RECALL, COLUMN_REGISTER, COLUMN_RIGHT),
+        (PERIODIC_REGISTER_HOLD, COLUMN_REGISTER, COLUMN_REGISTER),
     ];
     for index in 0..DIGEST_ELEMENTS {
         builder.assert_zero(initial.clone() * row.current(COLUMN_LEFT + index) - tag);
         tag = AB::Expr::ZERO;
-        for (selector, column) in output_links {
-            gate_equal(
-                builder,
-                &row.periodic(selector),
-                &row.next(column + index),
-                &row.output(index),
-            );
+        for (selector, target) in &output_links {
+            gate_equal(builder, selector, &row.next(target + index), &row.output(index));
         }
-        for (selector, column) in copy_links {
+        for (selector, source, target) in copy_links {
             gate_equal(
                 builder,
                 &row.periodic(selector),
-                &row.next(column + index),
-                &row.current(column + index),
+                &row.next(target + index),
+                &row.current(source + index),
             );
         }
     }

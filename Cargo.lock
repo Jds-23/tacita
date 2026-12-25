@@ -344,14 +344,19 @@ version = "0.1.0"
 dependencies = [
  "fixture",
  "p3-air",
+ "p3-commit",
  "p3-field",
  "p3-koala-bear",
  "p3-matrix",
+ "p3-security",
  "p3-symmetric",
  "p3-uni-stark",
  "proof-system",
+ "prover",
  "rand 0.10.1",
+ "serde_json",
  "soroban-sdk",
+ "spec",
  "statement",
 ]
 
@@ -1168,6 +1173,7 @@ dependencies = [
  "p3-field",
  "p3-koala-bear",
  "rand 0.10.1",
+ "spec",
  "statement",
 ]
 
@@ -2275,6 +2281,8 @@ dependencies = [
 name = "proof-system"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.4",
+ "hkdf",
  "p3-air",
  "p3-challenger",
  "p3-commit",
@@ -2288,7 +2296,21 @@ dependencies = [
  "p3-symmetric",
  "p3-uni-stark",
  "rand 0.10.1",
+ "sha2 0.11.3",
  "soroban-sdk",
+ "statement",
+ "zeroize",
+]
+
+[[package]]
+name = "prover"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "proof-system",
+ "spec",
+ "statement",
+ "zeroize",
 ]
 
 [[package]]
@@ -2990,7 +3012,7 @@ dependencies = [
  "p3-field",
  "p3-koala-bear",
  "p3-matrix",
- "p3-poseidon2",
+ "spec",
 ]
 
 [[package]]
@@ -3278,7 +3300,6 @@ dependencies = [
 name = "verifier"
 version = "0.1.0"
 dependencies = [
- "p3-field",
  "proof-system",
  "soroban-sdk",
  "statement",

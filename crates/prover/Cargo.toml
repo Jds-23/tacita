@@ -1,0 +1,12 @@
+[package]
+name = "prover"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+spec = { path = "../spec" }
+statement = { path = "../statement" }
+proof-system = { path = "../proof-system", features = ["prover"] }
+getrandom = "=0.4.4"
+zeroize = "=1.9.2"

@@ -6,13 +6,18 @@ publish = false
 
 [dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
+spec = { path = "../spec" }
 statement = { path = "../statement" }
 fixture = { path = "../fixture" }
+prover = { path = "../prover" }
 proof-system = { path = "../proof-system", features = ["native-hash"] }
 rand = { workspace = true, features = ["sys_rng"] }
 p3-air = { workspace = true }
+p3-commit = { workspace = true }
 p3-field = { workspace = true }
 p3-koala-bear = { workspace = true }
 p3-matrix = { workspace = true }
-p3-uni-stark = { workspace = true }
+p3-security = { workspace = true }
 p3-symmetric = { workspace = true }
+p3-uni-stark = { workspace = true }
+serde_json = "1"

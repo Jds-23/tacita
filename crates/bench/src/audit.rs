@@ -2,8 +2,9 @@ use p3_air::{Air, AirBuilder, BaseAir, RowWindow};
 use p3_field::PrimeCharacteristicRing;
 use p3_koala_bear::KoalaBear;
 use p3_matrix::dense::RowMajorMatrix;
+use spec::hash::DIGEST_ELEMENTS;
+use spec::note::LIMB_BITS;
 use statement::air::{CARRY_CELLS, SpendAir};
-use statement::hash::DIGEST_ELEMENTS;
 use statement::layout::*;
 use statement::schedule::*;
 
@@ -74,11 +75,11 @@ fn row_violations(air: &SpendAir, values: &[KoalaBear], public: &[KoalaBear], ro
     checker.violations
 }
 
-pub fn violations(trace: &RowMajorMatrix<KoalaBear>, public: &[KoalaBear]) -> usize {
+pub fn violated_rows(trace: &RowMajorMatrix<KoalaBear>, public: &[KoalaBear]) -> Vec<usize> {
     let air = SpendAir::new();
     (0..TRACE_ROWS)
-        .map(|row| row_violations(&air, &trace.values, public, row))
-        .sum()
+        .filter(|row| row_violations(&air, &trace.values, public, *row) > 0)
+        .collect()
 }
 
 fn is_expected_free(row: usize, column: usize) -> bool {
@@ -90,7 +91,7 @@ fn is_expected_free(row: usize, column: usize) -> bool {
     let in_limbs = |last: fn(usize) -> usize| (0..NOTES).any(|note| (LIMB_START[note]..=last(note)).contains(&row));
     match column {
         COLUMN_REGISTER..COLUMN_DIRECTION => {
-            !in_input(OWNER_OFFSET, NULLIFIER_OFFSET)
+            !in_input(NULLIFIER_KEY_OFFSET, NULLIFIER_OFFSET)
                 && !(row == TRACE_ROWS - 1 && column < COLUMN_REGISTER + CARRY_CELLS)
         }
         COLUMN_DIRECTION => !in_input(TREE_OFFSET, INPUT_ROWS - 1) && row != TRACE_ROWS - 1,
@@ -112,7 +113,7 @@ fn mutate(value: KoalaBear, column: usize) -> KoalaBear {
 }
 
 pub fn mutate_every_cell(trace: &RowMajorMatrix<KoalaBear>, public: &[KoalaBear]) -> usize {
-    assert_eq!(violations(trace, public), 0);
+    assert!(violated_rows(trace, public).is_empty());
     assert_eq!(COLUMN_DIRECTION - COLUMN_REGISTER, DIGEST_ELEMENTS);
     let air = SpendAir::new();
     let mut values = trace.values.clone();
@@ -141,9 +142,9 @@ pub fn mutate_every_public_value(trace: &RowMajorMatrix<KoalaBear>, public: &[Ko
     for index in 0..PUBLIC_VALUES {
         let mut mutated = public.to_vec();
         mutated[index] += KoalaBear::ONE;
-        let found = violations(trace, &mutated);
-        assert_eq!(found == 0, index >= PUBLIC_BINDING, "public value {index}");
-        constrained += usize::from(found != 0);
+        let found = violated_rows(trace, &mutated);
+        assert_eq!(found.is_empty(), index >= PUBLIC_BINDING, "public value {index}");
+        constrained += usize::from(!found.is_empty());
     }
     constrained
 }

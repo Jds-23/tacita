@@ -1,48 +1,40 @@
-#[cfg(feature = "host-hash")]
-mod verifier_only {
-    use core::convert::Infallible;
+use core::convert::Infallible;
 
-    use rand::{SeedableRng, TryCryptoRng, TryRng};
+use rand::{CryptoRng, SeedableRng, TryCryptoRng, TryRng};
 
-    #[derive(Clone, Copy, Debug)]
-    pub struct NoRandomness;
+pub trait Generator: CryptoRng + SeedableRng + Send + Sync {}
 
-    impl TryRng for NoRandomness {
-        type Error = Infallible;
+impl<R: CryptoRng + SeedableRng + Send + Sync> Generator for R {}
 
-        fn try_next_u32(&mut self) -> Result<u32, Infallible> {
-            unreachable!()
-        }
+#[derive(Clone, Copy, Debug)]
+pub struct NoRandomness;
 
-        fn try_next_u64(&mut self) -> Result<u64, Infallible> {
-            unreachable!()
-        }
+impl TryRng for NoRandomness {
+    type Error = Infallible;
 
-        fn try_fill_bytes(&mut self, _destination: &mut [u8]) -> Result<(), Infallible> {
-            unreachable!()
-        }
+    fn try_next_u32(&mut self) -> Result<u32, Infallible> {
+        unreachable!()
     }
 
-    impl TryCryptoRng for NoRandomness {}
+    fn try_next_u64(&mut self) -> Result<u64, Infallible> {
+        unreachable!()
+    }
 
-    impl SeedableRng for NoRandomness {
-        type Seed = [u8; 0];
-
-        fn from_seed(_seed: Self::Seed) -> Self {
-            Self
-        }
-
-        fn from_rng<R: rand::Rng + ?Sized>(_source: &mut R) -> Self {
-            Self
-        }
+    fn try_fill_bytes(&mut self, _destination: &mut [u8]) -> Result<(), Infallible> {
+        unreachable!()
     }
 }
 
-#[cfg(feature = "host-hash")]
-pub use verifier_only::NoRandomness;
+impl TryCryptoRng for NoRandomness {}
 
-#[cfg(feature = "host-hash")]
-pub type Randomness = NoRandomness;
+impl SeedableRng for NoRandomness {
+    type Seed = [u8; 0];
 
-#[cfg(not(feature = "host-hash"))]
-pub type Randomness = rand::rngs::StdRng;
+    fn from_seed(_seed: Self::Seed) -> Self {
+        Self
+    }
+
+    fn from_rng<R: rand::Rng + ?Sized>(_source: &mut R) -> Self {
+        Self
+    }
+}

@@ -11,6 +11,7 @@ use p3_uni_stark::{
 };
 
 use crate::config::*;
+use crate::randomness::NoRandomness;
 use crate::wire::Shape;
 
 pub const ZERO_KNOWLEDGE_BITS: usize = 1;
@@ -25,8 +26,9 @@ pub enum VerifyError {
     ConstraintsRejected,
 }
 
+type VerifierPcs = HidingPcs<NoRandomness>;
 type Domain = TwoAdicMultiplicativeCoset<Val>;
-type Claim = CommitmentWithOpeningPoints<Challenge, <HidingPcs as Pcs<Challenge, Challenger>>::Commitment, Domain>;
+type Claim = CommitmentWithOpeningPoints<Challenge, <VerifierPcs as Pcs<Challenge, Challenger>>::Commitment, Domain>;
 
 struct Domains {
     base: Domain,
@@ -35,12 +37,12 @@ struct Domains {
     quotient_openings: Vec<Domain>,
 }
 
-fn domain(pcs: &HidingPcs, size: usize) -> Domain {
-    <HidingPcs as Pcs<Challenge, Challenger>>::natural_domain_for_degree(pcs, size)
+fn domain(pcs: &VerifierPcs, size: usize) -> Domain {
+    <VerifierPcs as Pcs<Challenge, Challenger>>::natural_domain_for_degree(pcs, size)
 }
 
 impl Domains {
-    fn new(pcs: &HidingPcs, shape: &Shape) -> Self {
+    fn new(pcs: &VerifierPcs, shape: &Shape) -> Self {
         let base_size = 1usize << shape.log_trace_rows;
         let extended = domain(pcs, base_size << ZERO_KNOWLEDGE_BITS);
         let quotient_chunks = extended
@@ -59,7 +61,7 @@ impl Domains {
     }
 }
 
-fn check_shape(proof: &StarkProof, shape: &Shape) -> Result<(), VerifyError> {
+fn check_shape(proof: &DecodedProof, shape: &Shape) -> Result<(), VerifyError> {
     let opened = &proof.opened_values;
     let next_matches = opened
         .trace_next
@@ -81,7 +83,7 @@ fn check_shape(proof: &StarkProof, shape: &Shape) -> Result<(), VerifyError> {
     }
 }
 
-fn claims(proof: &StarkProof, domains: &Domains, zeta: Challenge) -> Result<Vec<Claim>, VerifyError> {
+fn claims(proof: &DecodedProof, domains: &Domains, zeta: Challenge) -> Result<Vec<Claim>, VerifyError> {
     let opened = &proof.opened_values;
     let zeta_next = domains.base.next_point(zeta).ok_or(VerifyError::PointInDomain)?;
     let random_commitment = proof.commitments.random.clone().ok_or(VerifyError::ShapeMismatch)?;
@@ -100,9 +102,15 @@ fn claims(proof: &StarkProof, domains: &Domains, zeta: Challenge) -> Result<Vec<
     Ok(vec![random.into(), trace.into(), quotient.into()])
 }
 
-pub fn verify<A>(config: &Config, air: &A, shape: &Shape, proof: &StarkProof, public: &[Val]) -> Result<(), VerifyError>
+pub fn verify<A>(
+    config: &VerifierConfig,
+    air: &A,
+    shape: &Shape,
+    proof: &DecodedProof,
+    public: &[Val],
+) -> Result<(), VerifyError>
 where
-    A: for<'a> Air<VerifierConstraintFolder<'a, Config>>,
+    A: for<'a> Air<VerifierConstraintFolder<'a, VerifierConfig>>,
 {
     check_shape(proof, shape)?;
     if public.len() != air.num_public_values() {
@@ -147,13 +155,13 @@ fn check_constraints<A>(
     air: &A,
     shape: &Shape,
     domains: &Domains,
-    proof: &StarkProof,
+    proof: &DecodedProof,
     public: &[Val],
     alpha: Challenge,
     zeta: Challenge,
 ) -> Result<(), VerifyError>
 where
-    A: for<'a> Air<VerifierConstraintFolder<'a, Config>>,
+    A: for<'a> Air<VerifierConstraintFolder<'a, VerifierConfig>>,
 {
     if domains.base.vanishing_poly_at_point(zeta).is_zero() {
         return Err(VerifyError::PointInDomain);
@@ -162,15 +170,18 @@ where
     let periodic =
         PeriodicColumns::new(&declared, 1 << shape.log_trace_rows).map_err(|_| VerifyError::ShapeMismatch)?;
     let periodic_values = domains.base.evaluate_periodic_columns_at(periodic, zeta);
-    let quotient =
-        recompose_quotient_from_chunks::<Config>(&domains.quotient_chunks, &proof.opened_values.quotient_chunks, zeta)
-            .map_err(|_| VerifyError::ShapeMismatch)?;
+    let quotient = recompose_quotient_from_chunks::<VerifierConfig>(
+        &domains.quotient_chunks,
+        &proof.opened_values.quotient_chunks,
+        zeta,
+    )
+    .map_err(|_| VerifyError::ShapeMismatch)?;
     let next = proof
         .opened_values
         .trace_next
         .as_ref()
         .ok_or(VerifyError::ShapeMismatch)?;
-    verify_constraints::<Config, A, ()>(
+    verify_constraints::<VerifierConfig, A, ()>(
         air,
         0,
         &proof.opened_values.trace_local,

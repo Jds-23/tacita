@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+spec = { path = "../spec" }
 statement = { path = "../statement" }
 rand = { workspace = true }
 p3-field = { workspace = true }

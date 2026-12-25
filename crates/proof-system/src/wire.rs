@@ -8,6 +8,7 @@ use p3_symmetric::MerkleCap;
 use p3_uni_stark::{Commitments, OpenedValues};
 
 use crate::config::*;
+use crate::randomness::{Generator, NoRandomness};
 
 pub const ELEMENT_BYTES: usize = 4;
 pub const COUNT_BYTES: usize = 2;
@@ -163,7 +164,7 @@ fn read_random_openings(reader: &mut Reader<'_>, shape: &Shape) -> Result<Random
 fn read_input_openings(
     reader: &mut Reader<'_>,
     shape: &Shape,
-) -> Result<Vec<BatchMultiOpening<Val, ValMmcs>>, WireError> {
+) -> Result<Vec<BatchMultiOpening<Val, ValMmcs<NoRandomness>>>, WireError> {
     let mut openings = Vec::with_capacity(INPUT_ROUNDS);
     for (matrices, width) in shape.round_widths() {
         let mut opened_values = Vec::with_capacity(shape.parameters.queries);
@@ -187,7 +188,7 @@ fn read_commit_openings(
     reader: &mut Reader<'_>,
     shape: &Shape,
     arities: &[usize],
-) -> Result<Vec<CommitPhaseMultiStep<Challenge, ChallengeMmcs>>, WireError> {
+) -> Result<Vec<CommitPhaseMultiStep<Challenge, ChallengeMmcs<NoRandomness>>>, WireError> {
     let mut steps = Vec::with_capacity(arities.len());
     for log_arity in arities {
         let mut sibling_values = Vec::with_capacity(shape.parameters.queries);
@@ -203,7 +204,7 @@ fn read_commit_openings(
     Ok(steps)
 }
 
-pub fn decode(bytes: &[u8], shape: &Shape) -> Result<StarkProof, WireError> {
+pub fn decode(bytes: &[u8], shape: &Shape) -> Result<DecodedProof, WireError> {
     let mut reader = Reader::new(bytes);
     let arities = shape.arities();
     let commitments = Commitments {
@@ -283,7 +284,7 @@ fn write_multi_proof(output: &mut Vec<u8>, proof: &MultiProof) {
     output.extend_from_slice(proof.1.sibling_hashes.as_flattened());
 }
 
-pub fn encode(proof: &StarkProof) -> Vec<u8> {
+pub fn encode<R: Generator>(proof: &StarkProof<R>) -> Vec<u8> {
     let mut output = Vec::new();
     write_cap(&mut output, &proof.commitments.trace);
     write_cap(&mut output, &proof.commitments.quotient_chunks);
