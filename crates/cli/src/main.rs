@@ -278,7 +278,7 @@ fn run(command: Command, mut session: Session, deployment: &Deployment) -> Resul
                 .map(|name| deployment.asset(name))
                 .collect::<Result<Vec<_>>>()?;
             for hop in core::iter::once(sold).chain(middle).chain([bought]) {
-                let contract = stellar_strkey::Contract::from_string(&hop.token).context("token address")?;
+                let contract = stellar_strkey::Contract::from_string(&hop.contract).context("token address")?;
                 route_bytes.extend_from_slice(&contract.0);
             }
             let order = SwapOrder {

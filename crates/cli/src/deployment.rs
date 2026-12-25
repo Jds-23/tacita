@@ -13,7 +13,7 @@ pub const TESTNET_PASSPHRASE: &str = "Test SDF Network ; September 2015";
 pub struct Asset {
     pub id: u32,
     pub code: String,
-    pub token: String,
+    pub contract: String,
     pub decimals: u32,
 }
 
@@ -24,7 +24,7 @@ pub struct Deployment {
     pub pool: String,
     pub verifier: String,
     pub adapter: String,
-    pub pool_ledger: u32,
+    pub deployed_ledger: u32,
     pub assets: Vec<Asset>,
 }
 

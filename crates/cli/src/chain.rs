@@ -293,7 +293,7 @@ impl<'a> Chain<'a> {
             let ledger = self.rpc.latest_ledger()?.max(wallet.ledger());
             let mut events = match &self.indexer {
                 Some(indexer) => indexed_events(indexer, wallet.next_index())?,
-                None => self.rpc_events(wallet.ledger().max(self.deployment.pool_ledger))?,
+                None => self.rpc_events(wallet.ledger().max(self.deployment.deployed_ledger))?,
             };
             events.retain(|event| event.first_leaf >= wallet.next_index() && event.ledger <= ledger);
             let batch = Batch {
