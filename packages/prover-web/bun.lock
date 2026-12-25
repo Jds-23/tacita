@@ -2,7 +2,7 @@
   "lockfileVersion": 1,
   "workspaces": {
     "": {
-      "name": "@pqswap/prover-web",
+      "name": "@tacita/prover-web",
       "devDependencies": {
         "playwright-core": "1.57.0",
         "typescript": "5.9.3",
