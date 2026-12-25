@@ -84,7 +84,7 @@ if ! is_current "$adapter" "$adapter_hash" || [ "$(view "$adapter" router)" != "
   adapter=$(deploy "$ARTIFACTS/adapter.wasm" --router "$ROUTER")
 fi
 pool=$(recorded .pool)
-ledger=$(recorded .pool_ledger)
+ledger=$(recorded .deployed_ledger)
 if ! is_current "$pool" "$pool_hash" || [ "$(view "$pool" verifier)" != "$verifier" ]; then
   ledger=$(stellar ledger latest --network "$NETWORK" --output json | jq -r .sequence)
   pool=$(deploy "$ARTIFACTS/pool.wasm" --admin "$admin" --verifier "$verifier")
@@ -104,10 +104,10 @@ jq -n --arg network "$NETWORK" --arg passphrase "$PASSPHRASE" --arg rpc "$RPC_UR
   --arg native "$native" --arg token "$token" --arg code "$CODE" --argjson decimals "$DECIMALS" \
   --arg pool_hash "$pool_hash" --arg verifier_hash "$verifier_hash" --arg adapter_hash "$adapter_hash" \
   '{network: $network, network_passphrase: $passphrase, network_id: $network_id, rpc_url: $rpc,
-    pool: $pool, pool_ledger: $ledger, verifier: $verifier, adapter: $adapter, admin: $admin,
+    pool: $pool, deployed_ledger: $ledger, verifier: $verifier, adapter: $adapter, admin: $admin,
     soroswap: {router: $router, pair: $pair},
-    assets: [{id: 1, code: "XLM", token: $native, decimals: $decimals},
-             {id: 2, code: $code, issuer: $issuer, token: $token, decimals: $decimals}],
+    assets: [{id: 1, code: "XLM", contract: $native, decimals: $decimals},
+             {id: 2, code: $code, issuer: $issuer, contract: $token, decimals: $decimals}],
     wasm_hashes: {pool: $pool_hash, verifier: $verifier_hash, adapter: $adapter_hash}}' >"$DEPLOYMENT.tmp"
 mv "$DEPLOYMENT.tmp" "$DEPLOYMENT"
 cat "$DEPLOYMENT"

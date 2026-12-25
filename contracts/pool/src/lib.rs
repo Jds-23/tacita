@@ -45,7 +45,7 @@ impl Pool {
         }
         let token = storage::asset(&env, asset)?;
         let leaf = commitment(&digest(&inner)?, amount, KoalaBear::from_u32(asset));
-        let first_index = tree::insert(&env, &[leaf])?;
+        let first_index = tree::insert(&env, &[leaf], None)?;
         storage::credit(&env, asset, amount)?;
         storage::renew_instance(&env);
 
@@ -72,7 +72,7 @@ impl Pool {
         }
         let body = transfer_body(&[keccak(&env, &envelopes.0), keccak(&env, &envelopes.1)]);
         let outputs = authorize(&env, &spend, Operation::Transfer, &body)?;
-        let first_index = tree::insert(&env, &outputs)?;
+        let first_index = tree::insert(&env, &outputs, None)?;
         storage::renew_instance(&env);
         Transfer {
             first_index,
@@ -94,7 +94,7 @@ impl Pool {
         let token = storage::asset(&env, spend.asset)?;
         let outputs = authorize(&env, &spend, Operation::Withdraw, &address_text(&recipient)?)?;
         storage::debit(&env, spend.asset, spend.withdrawal)?;
-        let first_index = tree::insert(&env, &outputs)?;
+        let first_index = tree::insert(&env, &outputs, None)?;
         storage::renew_instance(&env);
 
         let before = token::balance(&env, &token)?;
@@ -140,13 +140,13 @@ impl Pool {
             &order.inner_out.to_array(),
             &keccak(&env, &order.route),
         );
-        let [first, second] = authorize(&env, &spend, Operation::Swap, &body)?;
+        let outputs = authorize(&env, &spend, Operation::Swap, &body)?;
         storage::debit(&env, spend.asset, spend.withdrawal)?;
 
         let got = trade(&env, &spend, &order, &token_in, &token_out)?;
         storage::credit(&env, order.asset_out, got)?;
         let bought = commitment(&inner_out, got, KoalaBear::from_u32(order.asset_out));
-        let first_index = tree::insert(&env, &[first, second, bought])?;
+        let first_index = tree::insert(&env, &outputs, Some(bought))?;
         storage::renew_instance(&env);
 
         Swap {

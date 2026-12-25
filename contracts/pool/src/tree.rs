@@ -6,7 +6,7 @@ use crate::error::PoolError;
 use crate::storage::{Key, read, record_commitment, write};
 
 pub const ROOT_HISTORY: usize = 256;
-pub const CHUNK_LEAVES: usize = 256;
+pub const CHUNK_LEAVES: usize = 64;
 pub const MAXIMUM_BATCH: usize = 3;
 
 const FRONTIER_BYTES: usize = TREE_DEPTH * DIGEST_BYTES;
@@ -142,11 +142,19 @@ fn store_leaves(env: &Env, start: u32, leaves: &[Digest]) {
     }
 }
 
-pub fn insert(env: &Env, leaves: &[Digest]) -> Result<u32, PoolError> {
+pub fn insert(env: &Env, recorded: &[Digest], unrecorded: Option<Digest>) -> Result<u32, PoolError> {
+    let mut batch = [EMPTY_LEAF; MAXIMUM_BATCH];
+    let count = recorded.len() + usize::from(unrecorded.is_some());
+    assert!(count <= MAXIMUM_BATCH);
+    batch[..recorded.len()].copy_from_slice(recorded);
+    if let Some(leaf) = unrecorded {
+        batch[recorded.len()] = leaf;
+    }
+    let leaves = &batch[..count];
     let mut tree = load(env);
     let start = tree.next_index;
     let end = start.checked_add(leaves.len() as u32).ok_or(PoolError::TreeFull)?;
-    for (index, leaf) in (start..end).zip(leaves) {
+    for (index, leaf) in (start..end).zip(recorded) {
         record_commitment(env, &BytesN::from_array(env, &encode_digest(leaf)), index)?;
     }
     let mut frontier = tree.frontier.to_array();

@@ -1,6 +1,6 @@
 use p3_field::{PrimeCharacteristicRing, PrimeField32};
 use p3_koala_bear::KoalaBear;
-use soroban_sdk::{Address, Bytes, BytesN, Env};
+use soroban_sdk::{Address, Bytes, BytesN, Env, IntoVal};
 use spec::binding::{ADDRESS_BYTES, AddressText, Context, Hash, Operation};
 use spec::hash::Digest;
 use spec::note::{PRIVATE_ASSET, decode_digest};
@@ -87,7 +87,6 @@ pub fn require_private(spend: &Spend) -> Result<(), PoolError> {
 }
 
 pub fn authorize(env: &Env, spend: &Spend, operation: Operation, body: &[u8]) -> Result<[Digest; 2], PoolError> {
-    spend.relayer.require_auth();
     if env.ledger().sequence() > spend.expiry_ledger {
         return Err(PoolError::Expired);
     }
@@ -100,6 +99,9 @@ pub fn authorize(env: &Env, spend: &Spend, operation: Operation, body: &[u8]) ->
         asset: KoalaBear::from_u32(spend.asset),
         binding: binding_limbs(&binding(env, spend, operation, body)?),
     };
+    let public_values = encode(env, &statement);
+    let approval = BytesN::from_array(env, &keccak(env, &public_values));
+    spend.relayer.require_auth_for_args((approval,).into_val(env));
     if spend.nullifiers.0 == spend.nullifiers.1 {
         return Err(PoolError::EqualNullifiers);
     }
@@ -109,7 +111,7 @@ pub fn authorize(env: &Env, spend: &Spend, operation: Operation, body: &[u8]) ->
     storage::spend_nullifier(env, &spend.nullifiers.0)?;
     storage::spend_nullifier(env, &spend.nullifiers.1)?;
     let verifier = VerifierClient::new(env, &storage::verifier(env));
-    match verifier.try_verify(&encode(env, &statement), &spend.proof) {
+    match verifier.try_verify(&public_values, &spend.proof) {
         Ok(Ok(())) => Ok(statement.commitments),
         _ => Err(PoolError::ProofRejected),
     }

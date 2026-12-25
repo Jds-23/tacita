@@ -1,4 +1,5 @@
 mod artifacts;
+mod footprint;
 mod reference;
 mod rules;
 mod trades;
@@ -22,10 +23,12 @@ fn check(directory: &Path) {
         stub: read(&directory.join("stub_verifier.wasm")),
     };
     artifacts::run(&artifacts);
-    let sections: [(&str, fn(&Artifacts)); 13] = [
+    let sections: [(&str, fn(&Artifacts)); 15] = [
         ("accepted operations", rules::accepted),
         ("nullifiers and commitments", rules::nullifiers_and_commitments),
         ("statement binding", rules::statement_binding),
+        ("signed arguments", rules::signed_arguments),
+        ("stale simulations", footprint::stale_simulations),
         ("deployments", rules::deployments),
         ("arguments", rules::arguments),
         ("expiry", rules::expiry),

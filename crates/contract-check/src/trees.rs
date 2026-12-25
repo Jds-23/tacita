@@ -8,7 +8,7 @@ use crate::reference::ReferenceTree;
 use crate::world::*;
 
 const HISTORY: u32 = 256;
-const CHUNK: usize = 256;
+const CHUNK: usize = 64;
 const MIXED_OPERATIONS: usize = 160;
 const LEDGERS_PER_DAY: u32 = 17_280;
 

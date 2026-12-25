@@ -1,6 +1,6 @@
 use pool::{Order, PoolError, Spend};
-use soroban_sdk::testutils::{Address as _, Ledger as _, MockAuth, MockAuthInvoke};
-use soroban_sdk::{Address, Bytes, Env, IntoVal};
+use soroban_sdk::testutils::{Address as _, Ledger as _};
+use soroban_sdk::{Address, Bytes, Env};
 
 use crate::world::*;
 
@@ -56,6 +56,11 @@ pub fn accepted(artifacts: &Artifacts) {
         assert_eq!(world.client().held(&asset), world.token(asset).balance(&world.pool));
     }
     let action = world.withdraw_action();
+    let mut short = world.proven(WITHDRAWAL, ASSET_A, FEE, &action);
+    short.proof = short.proof.slice(..32);
+    world.accepts("withdraw with a 32-byte proof", &short, &action);
+    let long = world.proven(WITHDRAWAL, ASSET_A, FEE, &action);
+    world.accepts("withdraw with an 84000-byte proof", &long, &action);
     let free = world.proven(WITHDRAWAL, ASSET_A, 0, &action);
     world.accepts("withdraw without fee", &free, &action);
 }
@@ -124,19 +129,31 @@ pub fn nullifiers_and_commitments(artifacts: &Artifacts) {
         .expect("another asset is another note");
     println!("reject duplicate deposit: DuplicateCommitment");
 
-    let sold = WITHDRAWAL - FEE;
-    let mut order = world.order(&world.adapter, ASSET_A, ASSET_B, WITHDRAWAL);
-    order.inner_out = inner.clone();
-    world.deposit(ASSET_B, 2 * sold, &inner).expect("front-run note");
-    let action = Action::Swap(order);
-    let spend = world.proven(WITHDRAWAL, ASSET_A, FEE, &action);
-    world.rejects_fresh(
-        "swap output already in the tree",
-        PoolError::DuplicateCommitment,
-        &spend,
-        &action,
-    );
+    copied_bought_note(&world);
     world.matches_reference();
+}
+
+fn copied_bought_note(world: &World) {
+    let order = world.order(&world.adapter, ASSET_A, ASSET_B, WITHDRAWAL);
+    let got = 2 * (WITHDRAWAL - FEE);
+    let index = world.deposit(ASSET_B, got, &order.inner_out).expect("front-run note");
+    let action = Action::Swap(order.clone());
+    let spend = world.proven(WITHDRAWAL, ASSET_A, FEE, &action);
+    world.accepts("swap whose bought note was front-run", &spend, &action);
+    let leaves = world.leaves.borrow().clone();
+    assert_eq!(leaves[index as usize], leaves[leaves.len() - 1]);
+    assert_eq!(
+        world.deposit(ASSET_B, got, &order.inner_out),
+        Err(PoolError::DuplicateCommitment)
+    );
+
+    let action = swap_action(world, WITHDRAWAL);
+    let spend = world.proven(WITHDRAWAL, ASSET_A, FEE, &action);
+    world.accepts("swap before its bought note is copied", &spend, &action);
+    let Action::Swap(order) = action else { unreachable!() };
+    world
+        .deposit(ASSET_B, got, &order.inner_out)
+        .expect("a copy of a bought note only gives its owner money");
 }
 
 pub fn statement_binding(artifacts: &Artifacts) {
@@ -243,6 +260,97 @@ fn bodies(world: &World) {
     }
 }
 
+pub fn signed_arguments(artifacts: &Artifacts) {
+    let world = funded(artifacts);
+    let first_root = world.client().root();
+    world.fund(ASSET_A, FUNDS);
+    world.advance(1);
+    for (action, withdrawal, asset, fee) in actions(&world) {
+        let spend = world.proven(withdrawal, asset, fee, &action);
+        let mut changes: Vec<(&str, Spend, Action)> = Vec::new();
+        let mut change = |name, mutate: &dyn Fn(&mut Spend)| {
+            let mut changed = spend.clone();
+            mutate(&mut changed);
+            changes.push((name, changed, action.clone()));
+        };
+        change("root", &|spend| spend.root = first_root.clone());
+        change("first nullifier", &|spend| spend.nullifiers.0 = world.random_bytes());
+        change("second nullifier", &|spend| spend.nullifiers.1 = world.random_bytes());
+        change("first commitment", &|spend| spend.commitments.0 = world.random_bytes());
+        change("second commitment", &|spend| spend.commitments.1 = world.random_bytes());
+        change("expiry", &|spend| spend.expiry_ledger += 1);
+        change("relayer", &|spend| spend.relayer = world.user.clone());
+        if withdrawal > 0 {
+            change("withdrawal", &|spend| spend.withdrawal += 1);
+            change("fee", &|spend| spend.fee += 1);
+            change("asset", &|spend| spend.asset = ASSET_HOSTILE);
+        }
+        for (name, body) in changed_bodies(&world, &action) {
+            changes.push((name, spend.clone(), body));
+        }
+        for (name, changed, body) in &changes {
+            let mut reproven = changed.clone();
+            world.prove(&mut reproven, body);
+            for candidate in [changed, &reproven] {
+                world.approve(&world.relayer, &spend, &action);
+                assert!(
+                    refused_by_host(&world, candidate, body),
+                    "{} with another {name}",
+                    action.function()
+                );
+            }
+        }
+        println!(
+            "reject {} arguments changed after the relayer signed: {} fields, with the old and with a new proof",
+            action.function(),
+            changes.len()
+        );
+        world.accepts("signed arguments", &spend, &action);
+    }
+}
+
+fn changed_bodies(world: &World, action: &Action) -> Vec<(&'static str, Action)> {
+    match action {
+        Action::Transfer((first, second)) => vec![
+            ("first envelope", Action::Transfer((world.envelope(9), second.clone()))),
+            ("second envelope", Action::Transfer((first.clone(), world.envelope(9)))),
+            ("envelope order", Action::Transfer((second.clone(), first.clone()))),
+        ],
+        Action::Withdraw(_) => vec![("recipient", Action::Withdraw(world.relayer.clone()))],
+        Action::Swap(order) => {
+            let changed = |mutate: &dyn Fn(&mut Order)| {
+                let mut changed = order.clone();
+                mutate(&mut changed);
+                Action::Swap(changed)
+            };
+            vec![
+                (
+                    "adapter",
+                    changed(&|order| order.adapter = world.hostile_adapter.clone()),
+                ),
+                ("bought asset", changed(&|order| order.asset_out = ASSET_HOSTILE)),
+                ("minimum output", changed(&|order| order.minimum_out -= 1)),
+                ("bought note", changed(&|order| order.inner_out = world.random_bytes())),
+                (
+                    "route",
+                    changed(&|order| order.route = world.route(&[ASSET_A, ASSET_HOSTILE, ASSET_B])),
+                ),
+            ]
+        }
+    }
+}
+
+fn refused_by_host(world: &World, spend: &Spend, action: &Action) -> bool {
+    let before = world.fingerprint();
+    let client = world.client();
+    let refused = match action {
+        Action::Transfer(envelopes) => matches!(client.try_transfer(spend, envelopes), Err(Err(_))),
+        Action::Withdraw(recipient) => matches!(client.try_withdraw(spend, recipient), Err(Err(_))),
+        Action::Swap(order) => matches!(client.try_swap(spend, order), Err(Err(_))),
+    };
+    refused && before == world.fingerprint() && !client.is_spent(&spend.nullifiers.0)
+}
+
 pub fn deployments(artifacts: &Artifacts) {
     let world = funded(artifacts);
     let network = world.env.ledger().network_id().to_array();
@@ -318,19 +426,7 @@ pub fn arguments(artifacts: &Artifacts) {
         let spend = world.proven(withdrawal, asset, fee, &action);
         env.set_auths(&[]);
         assert!(refused(&world, &spend, &action), "missing relayer authorization");
-        env.mock_auths(&[MockAuth {
-            address: &world.user,
-            invoke: &MockAuthInvoke {
-                contract: &world.pool,
-                fn_name: action.function(),
-                args: match &action {
-                    Action::Transfer(envelopes) => (&spend, envelopes).into_val(env),
-                    Action::Withdraw(recipient) => (&spend, recipient).into_val(env),
-                    Action::Swap(order) => (&spend, order).into_val(env),
-                },
-                sub_invokes: &[],
-            },
-        }]);
+        world.approve(&world.user, &spend, &action);
         assert!(refused(&world, &spend, &action), "wrong relayer authorization");
         println!(
             "reject {} without the bound relayer: authorization failure",

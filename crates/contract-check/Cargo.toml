@@ -7,6 +7,7 @@ publish = false
 [dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
 pool = { path = "../../contracts/pool" }
+soroban-env-host = { version = "=30.0.1", features = ["recording_mode"] }
 hostile = { path = "../../contracts/hostile" }
 stub-verifier = { path = "../../contracts/stub-verifier" }
 spec = { path = "../spec" }

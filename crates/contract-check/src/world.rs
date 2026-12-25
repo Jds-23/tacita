@@ -355,13 +355,13 @@ impl World {
     }
 
     pub fn authorize_relayer(&self, spend: &Spend, action: &Action) {
-        let env = &self.env;
-        let arguments = match action {
-            Action::Transfer(envelopes) => (spend, envelopes).into_val(env),
-            Action::Withdraw(recipient) => (spend, recipient).into_val(env),
-            Action::Swap(order) => (spend, order).into_val(env),
-        };
-        self.authorize(&spend.relayer, action.function(), arguments, &[]);
+        self.approve(&spend.relayer, spend, action);
+    }
+
+    pub fn approve(&self, signer: &Address, spend: &Spend, action: &Action) {
+        let public_values = self.public_values(spend, action, &self.pool, &self.verifier);
+        let approval = BytesN::from_array(&self.env, &self.keccak(&public_values));
+        self.authorize(signer, action.function(), (approval,).into_val(&self.env), &[]);
     }
 
     pub fn call(&self, spend: &Spend, action: &Action) -> Outcome {
