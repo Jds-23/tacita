@@ -36,7 +36,7 @@ Do the setup and the first connection before you record. Varial remembers the si
 
 ## What was tested
 
-On 25 December 2026, version 5.54.0 from the official release ran in headless Playwright Chromium against the production build of the page. The Web Store version and a manual install in regular Chrome were not tested.
+On 25 December 2026, version 5.54.0 from the official release ran in headless Playwright Chromium against the production build of the page. The Web Store version and a manual install in regular Chrome were not tested. These transactions are on the pool we used before the current one; the Varial deposit has not been repeated on the current pool.
 
 | Step | Transaction |
 |---|---|

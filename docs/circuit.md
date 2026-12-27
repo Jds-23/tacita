@@ -27,7 +27,7 @@ What the circuit leaves to the pool:
 What the verifier checks before the proof:
 
 - All 65 public values are canonical field elements (error 5, `NonCanonicalElement`).
-- **Every deposit, withdrawal and binding limb is below 2^16** (error 9, `LimbOutOfRange`). The circuit reads the limbs as field elements and does not range-check them. Without this check a limb such as `p - 1` would mean "minus one" and mint value (see `review/REPORT-final-circuit.md`, F1).
+- **Every deposit, withdrawal and binding limb is below 2^16** (error 9, `LimbOutOfRange`). The circuit reads the limbs as field elements and does not range-check them. Without this check a limb such as `p - 1` would mean "minus one" and mint value.
 
 The limb rule is in `verify_spend` (`crates/proof-system/src/spend.rs`), with the ranges named in `crates/statement/src/layout.rs`. The contract, the native `prover::verify` and `prover::verify_encoded`, and the browser's `verify` all go through it. The lower-level `proof_system::verifier::verify` copies Plonky3's verifier and does not check limbs, so callers must not use it alone. **The verifier deployed on testnet (`267b940d…`) predates this check.** Its pool encodes the limbs from `u64` and `u16`, so it is not exposed.
 
@@ -72,7 +72,7 @@ The on-chain verifier (`contracts/verifier`) decodes a fixed-shape proof and run
 
 ## Soundness
 
-All figures are for the final parameters above, 474 batched columns and 329 constraints. Two independent computations give the same numbers: Plonky3's calculator (`review/final -- security`) and a separate script (`review/soundness-final.py`).
+All figures are for the final parameters above, 474 batched columns and 329 constraints. Plonky3's calculator gives them, and `scripts/check-circuit` prints them. A separate script, not in this repository, gave the same numbers.
 
 | Basis | Bits | Binding terms |
 |---|---|---|
@@ -91,4 +91,4 @@ The heuristic quantum figure halves the round-by-round error exponent, as in the
 - Proofs are 80.1 to 83.0 KB. Length depends only on how the public query indices share Merkle paths.
 - Native proving takes 0.15 to 0.18 s.
 
-Checks: `scripts/check-circuit` (bench suite: 75 forged traces, 2 mints through out-of-range limbs, 24 limb positions at 65535, 65536 and `p - 1`, 23 structural mutations, 1,024 bit flips, seed-leak attacks) and `review/final`.
+Checks: `scripts/check-circuit` (bench suite: 75 forged traces, 2 mints through out-of-range limbs, 24 limb positions at 65535, 65536 and `p - 1`, 23 structural mutations, 1,024 bit flips, seed-leak attacks).

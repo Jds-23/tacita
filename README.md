@@ -61,34 +61,44 @@ More detail: [SPEC.md](SPEC.md), [docs/circuit.md](docs/circuit.md), [docs/contr
 <!-- BEGIN TESTNET RECORD: the only place with addresses, hashes and per-transaction numbers. Replace as one block after a redeploy. -->
 ## Testnet record
 
-TODO(coordinator): replace this whole section after the next deployment. Sources: [deployments/testnet.json](deployments/testnet.json) and [handoff/testnet-real-results.json](handoff/testnet-real-results.json).
-
-**These transactions came from an automated test run on 25 December 2026, using our own test accounts.** They are not trades by real users. The proofs in them were made by the native prover, not in a browser.
-
-This deployment predates the rename to Tacita and uses the old protocol labels, so a wallet built from the current source cannot spend from it.
+**Every transaction here is our own test.** They are not trades by real users. We read each one back from the chain on 27 December 2026.
 
 ### Contracts
 
 | Contract | Address |
 |---|---|
-| Pool | [`CB45UEWLR7EHETDRQO7QUH666KEIEFISMRDRNVM4JKTHYQBF62NHQBYP`](https://stellar.expert/explorer/testnet/contract/CB45UEWLR7EHETDRQO7QUH666KEIEFISMRDRNVM4JKTHYQBF62NHQBYP) |
-| Verifier | [`CAO3TZDKULIGWGBQF3AT5R2S6A26D3DUJLGPLTZEDYFBGV3QGY3EAFFH`](https://stellar.expert/explorer/testnet/contract/CAO3TZDKULIGWGBQF3AT5R2S6A26D3DUJLGPLTZEDYFBGV3QGY3EAFFH) |
+| Pool | [`CCUYE6M6OQIGCFRLHDSZQMMZRDET55UAXGO2GUYBX3SW7VK7TGZUI65F`](https://stellar.expert/explorer/testnet/contract/CCUYE6M6OQIGCFRLHDSZQMMZRDET55UAXGO2GUYBX3SW7VK7TGZUI65F) |
+| Verifier | [`CD4XH62TJ22H2QZJAO5HGHF5FNEFBG2OL3THR533S7HHBDFDNBMO7CS4`](https://stellar.expert/explorer/testnet/contract/CD4XH62TJ22H2QZJAO5HGHF5FNEFBG2OL3THR533S7HHBDFDNBMO7CS4) |
 | Soroswap adapter | [`CDIIHQ2JAMME5WAWQBOD3GFPTKGUO6GAPEVEDFBJTKOYTQWUBIUYYEII`](https://stellar.expert/explorer/testnet/contract/CDIIHQ2JAMME5WAWQBOD3GFPTKGUO6GAPEVEDFBJTKOYTQWUBIUYYEII) |
 
-The code hash of each contract on chain equals the one in `deployments/testnet.json`. TUSDC is our own test token, not Circle's USDC. We also funded the Soroswap pair it trades on.
+The code hash of each contract on chain equals the one in [deployments/testnet.json](deployments/testnet.json). TUSDC is our own test token, not Circle's USDC. We also funded the Soroswap pair it trades on.
 
-### Transactions
+### From the browser, through the relayer
+
+The browser made these proofs. The faucet paid the deposit, and the relayer sent the rest.
+
+| What happened | Date | Transaction |
+|---|---|---|
+| Faucet deposit of 100 XLM into a new wallet | 27 December | [`b5e685fd…`](https://stellar.expert/explorer/testnet/tx/b5e685fd760f865ea8ee342e014367db3acc21c091a73ef32592443aa455ad65) |
+| **Private swap:** 15 XLM out, 0.23 of it as fee, 5.505726 TUSDC bought | 27 December | [`5a8aa1be…`](https://stellar.expert/explorer/testnet/tx/5a8aa1bef5811fc6e9fb4ac7f646526e722b95b9faa2a17fffc74e3f77a4e56c) |
+| Private swap: 5 XLM out, 0.23 of it as fee, 1.7914083 TUSDC bought | 25 December | [`8158a78e…`](https://stellar.expert/explorer/testnet/tx/8158a78e6ef6cb54cd8105c3bc58179f4a7dc0748808058afa1387908316ab38) |
+| Private transfer; token and amount are not shown | 25 December | [`f4a8d73e…`](https://stellar.expert/explorer/testnet/tx/f4a8d73e8d5b8e1acd772af3698db9b504744522746620192a52c40681749213) |
+| Withdrawal of 3 XLM, 0.16 of it as fee | 25 December | [`8722631c…`](https://stellar.expert/explorer/testnet/tx/8722631cba828e2dd1ebe06484753d62e707c7802073bb264453d1ddfe549d2b) |
+
+### Automated run, with a theft attempt
+
+This run of 25 December uses the native prover and three test accounts. Its raw output is [deployments/testnet-results.json](deployments/testnet-results.json).
 
 | Label | What happened | Result | Transaction |
 |---|---|---|---|
-| T1 | Deposit of 50 XLM | Success | [`d7709d78…`](https://stellar.expert/explorer/testnet/tx/d7709d788aa7cf164dd1b0d60cec669b01286908e000ad91fb88f5bf84b749b7) |
-| T2 | Second deposit of 50 XLM | Success | [`cc6424be…`](https://stellar.expert/explorer/testnet/tx/cc6424be351ae88b3036b179079475a36300fc3913a68bcdb5fba3fff3918b02) |
-| T3 | Private transfer; token and amount are not shown | Success | [`2cfd7cd6…`](https://stellar.expert/explorer/testnet/tx/2cfd7cd6eb92eed9022633d410bccce725a08e274df4c566c2549f924a3452eb) |
-| T4 | Withdrawal of 10 XLM, 0.1 of it as fee | Success | [`650df5e9…`](https://stellar.expert/explorer/testnet/tx/650df5e99756d92e2c8890c830412dae0c0221f9cbcab0726d4206e1f4aaaed6) |
-| T5 | **Theft attempt:** the proof of T6, with the new owner replaced | **Failed, as intended** | [`5d68508f…`](https://stellar.expert/explorer/testnet/tx/5d68508f2a32809cca5deeebf78909edb20d6bb48fb31fe6ca7a83af1b51c3f2) |
-| T6 | **Private swap:** 15 XLM out, 0.1 of it as fee, 5.8431427 TUSDC bought | Success | [`596cc82a…`](https://stellar.expert/explorer/testnet/tx/596cc82a8eba7c07dc2267646d35bdfba2de200ede3823e8c599cc8ac36bb6bc) |
-| T7 | An ordinary trade that moved the price | Success | [`e080025a…`](https://stellar.expert/explorer/testnet/tx/e080025aa1860dd8bc825a9f2db6a90c2207ef3f1b65a3bb859c00c957f6bd9f) |
-| T8 | Private swap prepared before T7: 10 XLM out, 3.8481312 TUSDC bought instead of 3.8633496 | Success | [`6414a6ab…`](https://stellar.expert/explorer/testnet/tx/6414a6ab931dc1555e24f20f205e1f9351b2d7b75f3af526487135e55ac04c48) |
+| T1 | Deposit of 50 XLM | Success | [`9278e484…`](https://stellar.expert/explorer/testnet/tx/9278e484b4d8094d80152a33af739e7e4d1333901248861ea72cac1469e0ce6c) |
+| T2 | Second deposit of 50 XLM | Success | [`c210f0cd…`](https://stellar.expert/explorer/testnet/tx/c210f0cd256b3854b3bb9c2b7c87346d3465e8c634f798a352d87f695b79261a) |
+| T3 | Private transfer; token and amount are not shown | Success | [`9f089914…`](https://stellar.expert/explorer/testnet/tx/9f089914692c4f49f2fdc86681e1cf6219861d132a190a30ba1042e8e3d80de4) |
+| T4 | Withdrawal of 10 XLM, 0.1 of it as fee | Success | [`dd065748…`](https://stellar.expert/explorer/testnet/tx/dd0657486264b5d0fb50e57550c46ba95647dbaa5b4008fb9394bd0dc7fdf3c2) |
+| T5 | **Theft attempt:** the proof of T6, with the new owner replaced | **Failed, as intended** | [`8d1d1abc…`](https://stellar.expert/explorer/testnet/tx/8d1d1abc9a93060e3a4cf8b09c998187b3e8ea594f48df5b93c951beb0c395ac) |
+| T6 | **Private swap:** 15 XLM out, 0.1 of it as fee, 5.6608816 TUSDC bought | Success | [`aa632235…`](https://stellar.expert/explorer/testnet/tx/aa632235691813a8d343171431430b7547b083801eba6c38c012074054f678ec) |
+| T7 | An ordinary trade that moved the price | Success | [`6d13369d…`](https://stellar.expert/explorer/testnet/tx/6d13369d7bb27f26de32da1fa000878eb1ca2c05cfc33238972e3c8251310d53) |
+| T8 | Private swap prepared before T7: 10 XLM out, 0.1 of it as fee, 3.7286178 TUSDC bought | Success | [`e5fe5c19…`](https://stellar.expert/explorer/testnet/tx/e5fe5c193bd7941f6df514fa25240744ee1ab324828d693669b76494026dd4fe) |
 
 **About T5.** It plays a dishonest relayer. It was sent from the test's relayer account, and the thief's note is a placeholder value (32 bytes of `01`). T5 and T6 carry the same proof, byte for byte. T5 was processed first and failed; T6 came two ledgers later and worked. The verifier rejected T5 with error 8, which the pool reports as error 15, `ProofRejected`.
 
@@ -96,21 +106,21 @@ The code hash of each contract on chain equals the one in `deployments/testnet.j
 
 | Step | CPU instructions (limit 400M) | Transaction size (limit 132,096 B) | Fee |
 |---|---|---|---|
-| Swap (T6) | 248.1M | 85,284 B | 0.148 XLM |
-| Swap after a price move (T8) | 247.0M | 85,404 B | 0.120 XLM |
-| Private transfer (T3) | 239.3M | 84,616 B | 0.118 XLM |
-| Withdrawal (T4) | 242.4M | 85,052 B | 0.118 XLM |
-| First deposit (T1) | 21.9M | 1,384 B | 0.393 XLM |
-| Second deposit (T2) | 22.1M | 1,384 B | 0.025 XLM |
+| Swap (T6) | 234.1M | 85,028 B | 0.129 XLM |
+| Swap after a price move (T8) | 234.1M | 85,308 B | 0.119 XLM |
+| Private transfer (T3) | 230.1M | 87,080 B | 0.118 XLM |
+| Withdrawal (T4) | 230.1M | 84,732 B | 0.118 XLM |
+| First deposit (T1) | 9.5M | 1,384 B | 0.393 XLM |
+| Second deposit (T2) | 9.7M | 1,384 B | 0.025 XLM |
 
 Most of each fee is storage rent, which changes with network conditions. The first deposit also paid to create new storage.
 
 | Off chain | Measured | Where |
 |---|---|---|
 | Making a proof in the browser | 0.41 to 0.54 s | Chrome 139 on an Apple silicon Mac, in a Web Worker |
-| Proof size | 80.1 to 83.0 KB | Browser, native and testnet runs |
-| Checking one proof | 213.9M to 215.5M CPU instructions | Local contract host |
-| Verifier contract size | 124,196 B (limit 131,072 B) | Build |
+| Proof size | 80.1 to 83.0 KB | Browser and native runs |
+| Checking one proof | 211.7M to 216.9M CPU instructions | Local contract host |
+| Verifier contract size | 124,625 B (limit 131,072 B) | Build |
 
 <!-- END TESTNET RECORD -->
 
@@ -120,11 +130,11 @@ Most of each fee is storage rent, which changes with network conditions. The fir
 |---|---|
 | Pool, verifier and adapter contracts | Working on testnet with real proofs |
 | Prover, native and browser | Working. The browser check makes proofs in Chrome and the compiled verifier accepts them in a local contract host |
-| Command-line wallet | Builds and syncs with the testnet pool. It has not yet sent a testnet transaction |
-| Relayer and indexer | In progress on another branch. TODO(coordinator): update when merged |
-| Web app | In progress on another branch. TODO(coordinator): update when merged, and add the live link |
+| Command-line wallet | Working. It has swapped on testnet through the relayer |
+| Relayer, indexer and faucet | Working on testnet, run locally by `scripts/demo` |
+| Web app | Working on testnet: faucet, swap, private transfer and withdrawal |
 
-**Test stand-ins.** `contracts/stub-verifier` accepts fake proofs and exists only for local checks. The deployment script refuses to deploy it. Files named `testnet-stub-*` in `handoff/` are from an early trial with that stub and are not evidence of a working pool.
+**Test stand-in.** `contracts/stub-verifier` accepts fake proofs and exists only for local checks. The deployment script refuses to deploy it.
 
 ## How to run
 
@@ -136,7 +146,17 @@ rustup target add wasm32v1-none wasm32-unknown-unknown
 
 ### Start the demo
 
-TODO(coordinator): one command that starts the web app, relayer and indexer, with any environment variables.
+```sh
+scripts/demo
+```
+
+This builds and starts the indexer, relayer, faucet and web app against the testnet contracts above. The first build takes several minutes. It creates its own test accounts and funds them through friendbot, so it needs no keys and no settings. Then:
+
+1. Open http://127.0.0.1:4173 and create a wallet.
+2. Press **Get 100 test XLM**. No wallet extension is needed.
+3. Swap some XLM into TUSDC. The page shows what becomes public before you confirm, and links to the transaction afterwards.
+
+Ctrl-C stops everything. Ports and logs: [docs/web.md](docs/web.md).
 
 ### Look at the live pool from the command line
 
@@ -152,22 +172,22 @@ Without an indexer, `sync` works only while the network's RPC server still holds
 
 ### Swap from the command line
 
-TODO(coordinator): confirm these commands on testnet with the relayer; so far only `init`, `sync`, `balance`, `history` and `address` were run against testnet.
+Keep `scripts/demo` running in another terminal; it provides the relayer. We ran these commands on testnet on 27 December 2026: [deposit](https://stellar.expert/explorer/testnet/tx/d3514884d7ccd4c3c68c29535bd60a0c49fe81f8070cab5a1c957c287147c6c2), [swap](https://stellar.expert/explorer/testnet/tx/621b67c2cd9e497bd212ab734d06cc428628d1ca7f99273bf8e6f12313637d1f).
 
 ```sh
 stellar keys generate demo --network testnet --fund
 (umask 077; stellar keys secret demo > demo.key)
 target/release/tacita --wallet ./demo-wallet deposit XLM 50 --account-key demo.key
-target/release/tacita --wallet ./demo-wallet swap XLM 15 --into TUSDC --min-out 5 --account-key demo.key
+target/release/tacita --wallet ./demo-wallet swap XLM 15 --into TUSDC --min-out 4 --relayer http://127.0.0.1:8702 --max-fee 0.5
 target/release/tacita --wallet ./demo-wallet balance
 rm demo.key
 ```
 
-Here your own account submits the swap, so the swap is linked to you. For privacy, replace `--account-key` in the swap with `--relayer <URL> --max-fee <amount>`. Use testnet keys only.
+If the price has moved, lower `--min-out`. Without a relayer, use `--account-key demo.key` for the swap too; the swap is then linked to your account. Use testnet keys only.
 
 ### Repeat the full testnet run
 
-This deploys your own copy, then runs every step in the table above, including the theft attempt. It overwrites `deployments/testnet.json`.
+This deploys your own copy, then runs every step of the automated run above, including the theft attempt. It overwrites `deployments/testnet.json`.
 
 ```sh
 rm deployments/testnet.json
@@ -176,7 +196,7 @@ for name in user relayer attacker; do stellar keys generate "tacita-$name" --net
 cargo run --release --package testnet-check -- deployments/testnet.json my-results.json
 ```
 
-TODO(coordinator): confirm from a fresh clone after the redeploy.
+We last ran this on 25 December 2026, for the deployment above.
 
 ## Checks
 
@@ -184,10 +204,12 @@ TODO(coordinator): confirm from a fresh clone after the redeploy.
 |---|---|
 | `scripts/check-circuit` | Tries forged and damaged proofs, tries to extract secrets from proofs, and makes proofs in real Chrome |
 | `scripts/check-contracts` | Runs the pool rules against the compiled contracts, including a hostile exchange and hostile tokens |
-| `scripts/check-client` | Checks the wallet, encrypted notes, the browser build of the wallet and the command-line tool |
+| `scripts/check-client` | Checks the wallet, encrypted notes, the browser build of the wallet, and the command-line tool against dishonest services |
+| `scripts/check-services` | Runs the real relayer, indexer and faucet against a local ledger, including server outages |
+| `scripts/check-web` | Runs the web app in a browser with real proofs, including server outages |
 | `scripts/check` | Runs all of them |
 
-`scripts/check-client` also needs `wasm-bindgen` 0.2.130 on your `PATH`: `cargo install --locked --version 0.2.130 wasm-bindgen-cli`. There are no unit tests; these scripts are the tests. TODO(coordinator): add `scripts/check-services` when merged, and the date of the last full pass.
+`scripts/check-client` also needs `wasm-bindgen` 0.2.130 on your `PATH`: `cargo install --locked --version 0.2.130 wasm-bindgen-cli`. There are no unit tests; these scripts are the tests. All five suites last passed together on 25 December 2026.
 
 ## Limits
 
@@ -196,8 +218,13 @@ TODO(coordinator): confirm from a fresh clone after the redeploy.
 - A receiver knows what they were paid. Anyone who gets your viewing key sees everything, but cannot spend.
 
 **Security**
-- **No audit.** The reviews in [`review/`](review) are internal reviews done by AI agents. They are not an audit.
-- They found no way to steal from the deployed pool. They did find problems in the wallet. The most serious: a dishonest relayer can refuse a payment, keep it, and submit it later, after you have paid again another way. TODO(coordinator): list which findings are fixed after the redeploy.
+- **No audit.** Reviews were done by AI agents. The relayer, indexer, faucet and web app have had no separate security review.
+- The reviews found no way to steal from the pool. They did find problems in the wallet. These are fixed, and `scripts/check-client` now covers them:
+  - A dishonest relayer could refuse a payment, keep it, and submit it after you had paid again. Now at most one attempt can land.
+  - The command-line wallet believed a relayer that said a payment had gone through. Now it waits for the pool's own events.
+  - An indexer could hide payments. Now the wallet reads the network first and can download everything again.
+  - Two refused merges of the same notes made later merges crash.
+  - An address did not say which pool it belonged to, so money sent to an old address seemed lost. Now it is refused.
 - A flaw in the proof system could let someone take the pool's deposits. The contract cannot be patched in place; a fix means a new pool.
 
 **How hard is it to fake a proof?**
@@ -211,21 +238,26 @@ TODO(coordinator): confirm from a fresh clone after the redeploy.
 - Half of the note encryption. It combines ML-KEM-768, a post-quantum method, with X25519, a curve method.
 
 **Practical**
+- The command-line wallet uses only the first RPC server in the list. The web app and the services switch to another when one fails.
+- The relayer and faucet have daily and per-minute limits. If a relayer is down, you can submit from your own account, which links the trade to you.
 - Testnet only, with one token pair. Testnet can be reset, which would erase the pool.
 - The network allows 580M CPU instructions per ledger, so we expect at most two swaps per ledger. We have not tried it.
 - If you lose your seed, your notes are lost.
 
 ## What is new, and what is not
 
-To our knowledge, this is the first private swap on Stellar whose pool proofs use no elliptic curve. We checked public sources on 25 December 2026. Hackathon entries that are not public could not be checked.
+To our knowledge, this is the first private swap on Stellar whose pool proofs use no elliptic curve. We checked public sources on 27 December 2026. Hackathon entries that are not public could not be checked.
 
 Private pools, private swaps and hash-based proofs on Stellar all existed before. What we did not find is the combination:
 
 | Project | What it already does | What we did not find in it |
 |---|---|---|
-| [Gloam on Stellar](https://github.com/gloamlabs/gloam-stellar) | **A post-quantum private payment pool on Stellar testnet, before ours** | A swap on Stellar. [Gloam](https://github.com/gloamlabs/gloam) has private-swap code for other chains |
+| [Gloam on Stellar](https://github.com/gloamlabs/gloam-stellar) | **A post-quantum private payment pool on Stellar testnet, before ours.** It also hides amounts, and one proof can pay 25 people. A private payment takes two transactions | A swap on Stellar. [Gloam](https://github.com/gloamlabs/gloam) has private-swap code for other chains |
+| [Wisp](https://docs-wisp.veru.fi) | Private swaps on Soroswap, in two transactions, plus vaults and lending, on Stellar testnet | Proofs without elliptic curves |
 | [ZKELLA](https://github.com/ZKELLA-org/zkella), [Noni](https://github.com/shalizius/noni), [ozky](https://github.com/xavio2495/ozky) | Private swaps on Stellar | Proofs without elliptic curves |
 | [Vineland](https://github.com/Galmanus/vineland-sdk) | Hash-based proofs checked on Stellar, to show group membership without naming the member | A pool that holds and swaps tokens |
+| [SPP compliance layer](https://github.com/Galmanus/spp-compliance-layer) | A hash-based proof checked on Stellar, about the history of another private pool | A pool or a swap of its own |
+| [Setu](https://github.com/Flamki/setu-stellar-zk) | Private payments on Stellar with receipts an auditor can check | A swap, or proofs without elliptic curves |
 | [Dormouse](https://github.com/Haseo97/dormouse-pq) | An experimental hash-based proof checked on Stellar, for account recovery | A pool or a swap |
 
 ## Credits
@@ -236,7 +268,7 @@ Private pools, private swaps and hash-based proofs on Stellar all existed before
 - **[Nethermind's Stellar Private Payments](https://github.com/NethermindEth/stellar-private-payments)** uses the same X-Wing scheme for encrypting notes.
 - The [Stellar CLI and Soroban SDK](https://github.com/stellar), and the RustCrypto libraries.
 
-Every commit in this repository was made during the submission period. AI agents wrote and reviewed much of the code and text. TODO(coordinator): confirm both sentences with the owner.
+Every commit in this repository was made during the submission period. AI agents wrote and reviewed much of the code and text.
 
 ## Licence
 

@@ -8,8 +8,8 @@ Labels such as T5 and T6 refer to the table in the [testnet record](../README.md
 
 ## Before recording
 
-- TODO(coordinator): the command that starts the web app, relayer and indexer, and the live link.
-- Use a fresh wallet with test money, and make the deposit before recording. Wait for one more ledger to close, about five seconds.
+- Run `scripts/demo` and open http://127.0.0.1:4173.
+- Use a fresh wallet with test money, and press **Get 100 test XLM** before recording. Wait for one more ledger to close, about five seconds.
 - Open the explorer pages for T5 and T6 in two tabs, side by side. Expand the call in both, so `inner_out` and `proof` are visible.
 - Run the terminal commands from "Check it yourself" once, so you know they still work.
 - Never show a seed, a passphrase or a key file. Hide bookmarks, account names and notifications.
@@ -25,13 +25,13 @@ Labels such as T5 and T6 refer to the table in the [testnet record](../README.md
 
 ### 2. What it does (0:15 to 0:30)
 
-**Screen:** the app's home page. TODO(coordinator): screen name.
+**Screen:** the app's home page.
 
 > "This is a private swap. The trade itself is public. The person behind it is not. It runs today on Stellar testnet, and it has not been audited."
 
 ### 3. Say what is public first (0:30 to 0:50)
 
-**Screen:** the swap form, filled in. Then the panel that lists what becomes public. TODO(coordinator): confirm that this panel exists.
+**Screen:** the swap form, filled in. Then the panel that lists what becomes public.
 
 > "Before I sign, the app tells me what everyone will see: both tokens, both amounts and the time. What they will not see is that it was me, which deposit paid for it, or how much I have left."
 
@@ -41,7 +41,7 @@ Labels such as T5 and T6 refer to the table in the [testnet record](../README.md
 
 > "My browser is now making a proof that I own the money. My keys stay on this device. The proof is built from hash functions, with no elliptic curve. The relayer sends it, a contract checks it, and the pool trades on Soroswap. All of that is one transaction."
 
-If the web app is not ready, show T6 on the explorer. Say: "This swap is from our automated test run, with test accounts." Do not say that its proof was made in a browser.
+If the web app fails while recording, show T6 on the explorer. Say: "This swap is from our automated test run, with test accounts." Do not say that its proof was made in a browser.
 
 ### 5. Look at it from outside (1:15 to 1:35)
 
