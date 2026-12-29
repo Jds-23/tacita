@@ -87,7 +87,7 @@ export async function checkWalletConnect({ context, wallet, deployment, checkAcc
   await page.getByRole("button", { name: "Open", exact: true }).click();
   const asker = page.getByRole("group", { name: "Requesting site" });
   assert.equal(await asker.getAttribute("data-trust"), "unverified");
-  assert.match(await asker.innerText(), /Says it is Lending app\\u\{202e\}/);
+  assert.match(await asker.innerText(), /^Connect request\s+Says it is Lending app, https:\/\/lending\.example\./);
   await page.locator(`[data-account="${account}"]`).click();
   await checkAccessibility(page, "walletconnect account");
   await capture(page, "walletconnect-account");
@@ -121,8 +121,10 @@ export async function checkWalletConnect({ context, wallet, deployment, checkAcc
   await heading(page, "Sign a transaction");
   await press(page, "Decline");
   assert.equal((await declining).code, REJECTED);
-  assert.ok((await request("stellar_signMessage")).code);
-  assert.ok((await request(SIGN, OTHER_CHAIN)).code);
+  for (const refused of [await request("stellar_signMessage"), await request(SIGN, OTHER_CHAIN)]) {
+    assert.equal(refused.value, undefined);
+    assert.ok(refused.message);
+  }
   assert.equal(await page.getByRole("button", { name: "Approve" }).count(), 0);
   report("declining reaches the app, and other methods and networks are refused");
 
@@ -145,5 +147,6 @@ export async function checkWalletConnect({ context, wallet, deployment, checkAcc
   assert.equal((await again).code, REJECTED);
   report("a new link works after a lock, and declining it tells the app");
   await page.close();
+  app.core.heartbeat.stop();
   await app.core.relayer.transportClose();
 }
