@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+total_seconds=180
+request_seconds=10
+pause_seconds=3
+shown_characters=200
+
+fail() { echo "smoke: $*" >&2; exit 1; }
+
+[ "$#" = 1 ] || fail "usage: deploy/smoke <base-url>, for example: deploy/smoke https://tacita.joydeeeep.com"
+base="${1%/}"
+[[ "$base" =~ ^https?://[^/?#@[:space:]]+$ ]] || fail "the base URL must look like https://host or http://host:port, got: $1"
+for tool in curl jq; do
+  command -v "$tool" >/dev/null 2>&1 || fail "$tool is missing"
+done
+deployment="$(dirname "$0")/../deployments/testnet.json"
+pool="$(jq -er .pool "$deployment")" || fail "cannot read the pool address from deployments/testnet.json"
+export pool
+
+origin="$(tr '[:upper:]' '[:lower:]' <<<"$base")"
+case "$origin" in
+  http://*) origin="${origin%:80}" ;;
+  https://*) origin="${origin%:443}" ;;
+esac
+
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+deadline=$((SECONDS + total_seconds))
+status=""
+body=""
+problem=""
+
+shorten() {
+  local text
+  text="$(tr -s '[:space:]' ' ' <<<"$1")"
+  printf '%s' "${text:0:$shown_characters}"
+}
+
+request() {
+  local path="$1" seconds
+  shift
+  seconds=$((deadline - SECONDS))
+  [ "$seconds" -le "$request_seconds" ] || seconds="$request_seconds"
+  [ "$seconds" -ge 1 ] || seconds=1
+  : >"$scratch/body"
+  if ! status="$(curl --disable --silent --show-error --max-time "$seconds" --output "$scratch/body" --write-out '%{http_code}' "$@" "$base$path" 2>"$scratch/error")"; then
+    problem="no answer: $(shorten "$(cat "$scratch/error")")"
+    return 1
+  fi
+  body="$(cat "$scratch/body")"
+  if [ "$status" != 200 ]; then
+    problem="HTTP status $status, body: $(shorten "$body")"
+    return 1
+  fi
+}
+
+answer_matches() {
+  jq -e "$1" <<<"$body" >/dev/null 2>&1
+}
+
+web_answers() {
+  local page sources entity='&#39;' quote="'" connect_sources='connect-src ([^;"]*)'
+  request / || return 1
+  if [[ "$body" != *Tacita* ]]; then
+    problem="the page does not contain the word Tacita, it starts with: $(shorten "$body")"
+    return 1
+  fi
+  page="${body//"$entity"/$quote}"
+  if ! [[ "$page" =~ $connect_sources ]]; then
+    problem="the page has no content security policy with a connect-src list, so it is not the built web app"
+    return 1
+  fi
+  sources="${BASH_REMATCH[1]}"
+  if [[ " $sources " != *" $origin "* ]]; then
+    problem="the page was not built for $origin, it connects to: $(shorten "$sources")"
+    return 1
+  fi
+}
+
+indexer_answers() {
+  request /v1/status || return 1
+  answer_matches '.pool == env.pool' && return 0
+  problem="expected pool $pool, got: $(shorten "$body")"
+  return 1
+}
+
+relayer_answers() {
+  request /v1/quote --header 'content-type: application/json' --data '{"operation":"transfer"}' || return 1
+  answer_matches '.relayer | type == "string" and length > 0' && return 0
+  problem="expected a relayer address, got: $(shorten "$body")"
+  return 1
+}
+
+faucet_answers() {
+  request /v1/faucet || return 1
+  answer_matches '.pool == env.pool' && return 0
+  problem="expected pool $pool, got: $(shorten "$body")"
+  return 1
+}
+
+describe() {
+  case "$1" in
+    web) echo "web page (GET /)" ;;
+    indexer) echo "indexer (GET /v1/status)" ;;
+    relayer) echo "relayer (POST /v1/quote)" ;;
+    faucet) echo "faucet (GET /v1/faucet)" ;;
+  esac
+}
+
+pending="web indexer relayer faucet"
+while true; do
+  failing=""
+  report=""
+  for check in $pending; do
+    if "${check}_answers"; then
+      echo "smoke: ok: $(describe "$check")"
+    else
+      failing="$failing $check"
+      report="${report}smoke: failed: $(describe "$check"): $problem"$'\n'
+    fi
+  done
+  pending="$failing"
+  [ -n "$pending" ] || break
+  if [ "$((deadline - SECONDS))" -le "$pause_seconds" ]; then
+    printf '%s' "$report" >&2
+    fail "giving up on $base after $total_seconds seconds"
+  fi
+  sleep "$pause_seconds"
+done
+echo "smoke: all checks passed for $base"
