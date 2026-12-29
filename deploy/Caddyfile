@@ -37,7 +37,6 @@
 		X-Content-Type-Options nosniff
 		X-Frame-Options DENY
 		Referrer-Policy no-referrer
-		Cross-Origin-Opener-Policy same-origin-allow-popups
 		Permissions-Policy "camera=(), geolocation=(), microphone=(), payment=()"
 		-Server
 		-Via
@@ -64,6 +63,10 @@ http://:2021 {
 
 {$SITE_ADDRESS:http://localhost:18080} {
 	import security_headers
+	@popup path /connect.html
+	@not_popup not path /connect.html
+	header @popup Cross-Origin-Opener-Policy unsafe-none
+	header @not_popup Cross-Origin-Opener-Policy same-origin-allow-popups
 	request_body {
 		max_size 384KiB
 	}
@@ -96,6 +99,7 @@ http://:2021 {
 
 	handle_errors {
 		import security_headers
+		header Cross-Origin-Opener-Policy same-origin-allow-popups
 		@too_large {
 			path /v1/*
 			expression {err.status_code} == 413

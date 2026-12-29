@@ -6,6 +6,7 @@
 !deploy
 !deployments
 !packages/web
+!packages/connect/src
 !scripts/build-client-web
 packages/web/check
 packages/web/dev

@@ -29,6 +29,7 @@ trap 'rm -rf "$scratch"' EXIT
 deadline=$((SECONDS + total_seconds))
 status=""
 body=""
+headers=""
 problem=""
 
 shorten() {
@@ -44,11 +45,13 @@ request() {
   [ "$seconds" -le "$request_seconds" ] || seconds="$request_seconds"
   [ "$seconds" -ge 1 ] || seconds=1
   : >"$scratch/body"
-  if ! status="$(curl --disable --silent --show-error --max-time "$seconds" --output "$scratch/body" --write-out '%{http_code}' "$@" "$base$path" 2>"$scratch/error")"; then
+  : >"$scratch/headers"
+  if ! status="$(curl --disable --silent --show-error --max-time "$seconds" --output "$scratch/body" --dump-header "$scratch/headers" --write-out '%{http_code}' "$@" "$base$path" 2>"$scratch/error")"; then
     problem="no answer: $(shorten "$(cat "$scratch/error")")"
     return 1
   fi
   body="$(cat "$scratch/body")"
+  headers="$(tr -d '\r' <"$scratch/headers" | tr '[:upper:]' '[:lower:]')"
   if [ "$status" != 200 ]; then
     problem="HTTP status $status, body: $(shorten "$body")"
     return 1
@@ -59,9 +62,18 @@ answer_matches() {
   jq -e "$1" <<<"$body" >/dev/null 2>&1
 }
 
+opener_policy_is() {
+  local found
+  found="$(sed -n 's/^cross-origin-opener-policy:[[:space:]]*//p' <<<"$headers")"
+  [ "$found" = "$2" ] && return 0
+  problem="expected $1 to have Cross-Origin-Opener-Policy $2, got: $(shorten "$found")"
+  return 1
+}
+
 web_answers() {
   local page sources entity='&#39;' quote="'" connect_sources='connect-src ([^;"]*)'
   request / || return 1
+  opener_policy_is / same-origin-allow-popups || return 1
   if [[ "$body" != *Tacita* ]]; then
     problem="the page does not contain the word Tacita, it starts with: $(shorten "$body")"
     return 1
@@ -76,6 +88,19 @@ web_answers() {
     problem="the page was not built for $origin, it connects to: $(shorten "$sources")"
     return 1
   fi
+  popup_answers
+}
+
+popup_answers() {
+  if ! request /connect.html; then
+    problem="/connect.html: $problem"
+    return 1
+  fi
+  if [[ "$body" != *Tacita* ]]; then
+    problem="/connect.html does not contain the word Tacita, it starts with: $(shorten "$body")"
+    return 1
+  fi
+  opener_policy_is /connect.html unsafe-none
 }
 
 indexer_answers() {
@@ -101,7 +126,7 @@ faucet_answers() {
 
 describe() {
   case "$1" in
-    web) echo "web page (GET /)" ;;
+    web) echo "web pages (GET / and /connect.html)" ;;
     indexer) echo "indexer (GET /v1/status)" ;;
     relayer) echo "relayer (POST /v1/quote)" ;;
     faucet) echo "faucet (GET /v1/faucet)" ;;

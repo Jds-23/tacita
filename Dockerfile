@@ -33,6 +33,7 @@ COPY packages/web/package.json packages/web/bun.lock ./
 RUN bun install --frozen-lockfile && rm -rf /root/.bun
 COPY deployments /app/deployments
 COPY packages/web ./
+COPY packages/connect/src /app/packages/connect/src
 COPY --from=wasm-build /out src/wasm
 ARG SITE_URL
 RUN WEB_INDEXER_URL="${SITE_URL:?}" WEB_RELAYER_URL="$SITE_URL" WEB_FAUCET_URL="$SITE_URL" bun run build --logLevel warn
