@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { extname, join, normalize } from "node:path";
 import { chromium } from "playwright-core";
 import { Keypair } from "@stellar/stellar-sdk";
+import { checkConnect } from "./connect.mjs";
 import * as flows from "./flows.mjs";
 import { checkOutages, stellarServers } from "./outage.mjs";
 
@@ -18,6 +19,9 @@ const FIXTURE_TRACES = [/fixture mode/i, /8799/, /installFixtureExtension/, /fix
 const FORBIDDEN_CLAIMS = [/quantum[- ]safe/i, /128-bit post-quantum/i, /first post-quantum/i];
 const CONTENT_TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".svg": "image/svg+xml", ".woff2": "font/woff2" };
 const LIVE_FLAG = "--testnet";
+const CONNECT_FLAG = "--connect";
+const CONNECT_PAGE = "/connect.html";
+const openerPolicy = (path) => (path === CONNECT_PAGE ? "unsafe-none" : "same-origin-allow-popups");
 const DESKTOP = { width: 1280, height: 900 };
 const PHONE = { width: 390, height: 844 };
 const START_ATTEMPTS = 60;
@@ -70,7 +74,7 @@ async function serveDistribution(directory = DIST) {
     const path = new URL(request.url, "http://localhost").pathname;
     try {
       const body = readFileSync(join(directory, normalize(path === "/" ? "/index.html" : path)));
-      response.writeHead(200, { "content-type": CONTENT_TYPES[extname(path) || ".html"] ?? "application/octet-stream" }).end(body);
+      response.writeHead(200, { "content-type": CONTENT_TYPES[extname(path) || ".html"] ?? "application/octet-stream", "cross-origin-opener-policy": openerPolicy(path) }).end(body);
     } catch {
       response.writeHead(404).end();
     }
@@ -85,14 +89,14 @@ async function forward(route, target) {
   await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
 }
 
-async function productionPage(browser, url, { extension, hasFaucet = true, stellar = stellarServers(deployment, FIXTURE_URL) } = {}) {
+async function productionPage(browser, url, { extension, hasFaucet = true, hasApps = false, stellar = stellarServers(deployment, FIXTURE_URL) } = {}) {
   const context = await browser.newContext({ viewport: DESKTOP, permissions: [] });
   await context.route((target) => target.origin !== new URL(url).origin && !target.protocol.startsWith("data"), (route) => {
     const target = new URL(route.request().url());
     if (stellar.serves(target.origin)) return stellar.answer(route);
     if (target.port === "8703" && hasFaucet) return forward(route, `${FIXTURE_URL}${target.pathname}`);
     if (["8701", "8702"].includes(target.port)) return forward(route, `${FIXTURE_URL}${target.pathname}${target.search}`);
-    return route.abort();
+    return hasApps && target.hostname === "127.0.0.1" ? route.continue() : route.abort();
   });
   if (extension) await context.addInitScript(extension);
   const page = await context.newPage();
@@ -281,6 +285,16 @@ async function checkAccounts(browser, url) {
   report("the exported key opens the account, and the seed alone finds funded accounts again");
   await page.context().close();
   await restored.context().close();
+}
+
+async function checkConnections(browser) {
+  const server = await serveDistribution();
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  const wallet = await productionPage(browser, url, { hasApps: true });
+  const capture = (page, name) => page.screenshot({ path: join(SCREENSHOTS, `${name}.png`), fullPage: true });
+  await checkConnect({ context: wallet.context(), wallet, url, directory: PACKAGE, deployment, checkAccessibility, watchErrors, capture, report });
+  await wallet.context().close();
+  server.close();
 }
 
 async function fillWithdrawal(page, asset) {
@@ -500,9 +514,12 @@ try {
   start("bun", ["dev/server.ts"]);
   await reachable(`${FIXTURE_URL}/v1/status`);
   browser = await chromium.launch({ channel: "chrome", headless: true });
-  await checkProduction(browser);
-  await checkFaucet(browser);
-  await checkFixtureMode(browser);
+  await checkConnections(browser);
+  if (!process.argv.includes(CONNECT_FLAG)) {
+    await checkProduction(browser);
+    await checkFaucet(browser);
+    await checkFixtureMode(browser);
+  }
   if (process.argv.includes(LIVE_FLAG)) await checkTestnet(browser);
   assert.deepEqual(pageErrors, [], "the browser console has errors");
   console.log(`screenshots in ${SCREENSHOTS}`);
