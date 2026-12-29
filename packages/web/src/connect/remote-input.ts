@@ -11,6 +11,7 @@ const MAXIMUM_URL_LENGTH = 2_048;
 const MAXIMUM_NAME_LENGTH = 64;
 const MAXIMUM_XDR_LENGTH = 262_144;
 const MAXIMUM_LIST_LENGTH = 256;
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost"]);
 const LINK_VERSION = "2";
 const LINK_PATTERN = /^wc:([^@?]+)@(\d+)(?:\?(.*))?$/;
 const KEY_PATTERN = /^[0-9a-f]{64}$/;
@@ -72,8 +73,8 @@ function excessOf(required: ReadonlyMap<string, Permissions>): string | undefine
 
 function readOrigin(url: unknown): string | undefined {
   if (!isText(url, MAXIMUM_URL_LENGTH) || !URL.canParse(url)) return undefined;
-  const { protocol, origin } = new URL(url);
-  return protocol === "https:" ? origin : undefined;
+  const { protocol, hostname, origin } = new URL(url);
+  return protocol === "https:" || (protocol === "http:" && LOOPBACK_HOSTS.has(hostname)) ? origin : undefined;
 }
 
 function readName(value: unknown): string | undefined {
