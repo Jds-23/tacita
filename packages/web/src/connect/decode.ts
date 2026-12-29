@@ -5,6 +5,7 @@ import { toHex } from "../chain/events";
 import { assets, network } from "../config";
 import type { AuthorizationPreimage } from "../wallet/accounts";
 import type { ContractCall, Detail, Review, Step } from "./api";
+import { readBlend } from "./blend";
 import { InvalidRequest } from "./channel";
 import {
   accountId,
@@ -78,6 +79,8 @@ const Danger = {
   approval: "This lets another address spend tokens later without asking again.",
   nestedMove: "A call inside this request moves tokens out of the account.",
   admin: "This uses the admin rights of a token.",
+  borrowing: "This borrows. If the collateral loses value, others can take it to repay the loan.",
+  otherParty: "Another address pays, owns the position or receives the tokens.",
   unknown: "This app could not fully read this operation.",
 } as const;
 
@@ -146,6 +149,14 @@ function describeInvocation(call: xdr.InvokeContractArgs, scope: CallScope, isNe
   return { contract: named(plainAddress(call.contractAddress)), name: text(call.functionName), arguments: argumentsOf(call) };
 }
 
+function blendDetails(call: xdr.InvokeContractArgs, scope: CallScope): Detail[] {
+  const reading = readBlend(call, scope.account);
+  if (!reading) return [];
+  if (reading.isBorrowing) scope.dangers.add(Danger.borrowing);
+  if (reading.involvesOthers) scope.dangers.add(Danger.otherParty);
+  return numbered("Asks Blend to", reading.requests);
+}
+
 function describeCreation(
   { contractIdPreimage: origin, executable: code }: xdr.CreateContractArgs | xdr.CreateContractArgsV2,
   constructorArgs: readonly xdr.ScVal[],
@@ -209,7 +220,7 @@ function describeHost(host: xdr.HostFunction, scope: CallScope): Body {
   switch (host.type) {
     case "hostFunctionTypeInvokeContract": {
       const call = describeInvocation(host.invokeContract, scope, false);
-      return { title: `Call ${call.name}`, details: callDetails(call) };
+      return { title: `Call ${call.name}`, details: [...blendDetails(host.invokeContract, scope), ...callDetails(call)] };
     }
     case "hostFunctionTypeCreateContract":
       return { title: "Create a contract", details: callDetails(describeCreation(host.createContract, [], scope)) };
@@ -624,12 +635,14 @@ function decodeAuthorization(encoded: string, account: string): Decoded {
   }
   const scope: CallScope = { account, dangers: new Set() };
   const call = describeTree(content.invocation, scope, false);
+  const called = content.invocation.function;
+  const blend = called.type === "sorobanAuthorizedFunctionTypeContractFn" ? blendDetails(called.contractFn, scope) : [];
   const details = [
     detail("Authorizing account", isBound ? account : "The request does not name the account it is for."),
     detail("Valid until ledger", content.signatureExpirationLedger),
     detail("Nonce", content.nonce),
   ];
-  const step: Step = { title: `Authorize ${call.name}`, details: callDetails(call), calls: call.calls, danger: warnings(scope.dangers) };
+  const step: Step = { title: `Authorize ${call.name}`, details: [...blend, ...callDetails(call)], calls: call.calls, danger: warnings(scope.dangers) };
   return { kind: "authEntry", preimage, review: { address: account, details, steps: [step] } };
 }
 

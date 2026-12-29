@@ -41,6 +41,11 @@ const native = assets.find(({ code }) => code === NATIVE_CODE);
 if (!native) throw new Error("the deployment does not list the network token");
 export const nativeAsset: Asset = native;
 
+export const blendPools: ReadonlyMap<string, string> = new Map([
+  ["CB3447A446DY3USGWPIDXTNQHF5EX24XDQA2EN6TAZP62JTPBTNOA52Q", "Blend testnet pool v2.1"],
+  ["CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF", "Blend testnet pool v2"],
+]);
+
 export const testRunLinks = {
   swap: `${EXPLORER_URL}/tx/${__TEST_RUN__.swap}`,
   tampered: `${EXPLORER_URL}/tx/${__TEST_RUN__.tampered}`,

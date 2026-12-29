@@ -1,7 +1,7 @@
 import { Address, SignerKey, StrKey, encodeMuxedAccountToAddress, hash, scValToBigInt, type xdr } from "@stellar/stellar-sdk";
 import { formatUnits } from "../amount";
 import { toHex } from "../chain/events";
-import { assets, contracts, nativeAsset } from "../config";
+import { assets, blendPools, contracts, nativeAsset } from "../config";
 import { PRODUCT_NAME } from "../product";
 import { InvalidRequest } from "./channel";
 
@@ -19,6 +19,7 @@ const KNOWN_CONTRACTS: ReadonlyMap<string, string> = new Map([
   [contracts.adapter, `${PRODUCT_NAME} swap adapter`],
   [contracts.verifier, `${PRODUCT_NAME} proof verifier`],
   [contracts.router, "Soroswap router"],
+  ...blendPools,
   ...assets.map(({ contract, code }) => [contract, `${code} token`] as const),
 ]);
 
