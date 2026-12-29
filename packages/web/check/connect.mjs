@@ -11,6 +11,8 @@ const VALID_LEDGERS = 1_000_000;
 const OTHER_NETWORK = "Public Global Stellar Network ; September 2015";
 const POPUP = { width: 420, height: 680 };
 const GUARD_MARGIN = 100;
+const EARLY_CLICKS = 5;
+const EARLY_CLICK_PAUSE = 250;
 
 function bundleKit(directory) {
   const built = spawnSync("bun", ["build", "../connect/src/index.ts", "--target", "browser", "--format", "esm"], { cwd: directory, encoding: "utf8" });
@@ -100,6 +102,9 @@ export async function checkConnect({ context, wallet, url, directory, deployment
   await popup.getByLabel("Passphrase").fill(flows.PASSPHRASE);
   await popup.getByRole("button", { name: "Open", exact: true }).click();
   await popup.locator(`[data-account="${first}"]`).click();
+  assert.equal(await popup.locator(".account-balance").count(), 0);
+  await popup.getByRole("button", { name: "Show balances" }).click();
+  await popup.getByText("Not funded yet").waitFor();
   await checkAccessibility(popup, "connect account");
   await capture(popup, "connect-account");
   await approve(popup, "Connect");
@@ -127,6 +132,18 @@ export async function checkConnect({ context, wallet, url, directory, deployment
   assert.ok(Keypair.fromPublicKey(first).verify(signed.hash(), signed.signatures[0].signature.value));
   report("a transaction is shown step by step, signed after approval, and unchanged");
 
+  const skipping = new TransactionBuilder(new Account(first, "9223372036854775806"), { fee: FEE, networkPassphrase: network })
+    .addOperation(Operation.manageData({ name: "a\u0301\u05d0", value: "1" }))
+    .setMinAccountSequence("0")
+    .setTimeout(0)
+    .build();
+  const skippingAnswer = ask(app, "signTransaction", skipping.toXDR());
+  await popup.getByText("This can make every later transaction of the account impossible.").waitFor();
+  await popup.getByText('"a\\u{301}\\u{5d0}"').waitFor();
+  await popup.getByRole("button", { name: "Decline" }).click();
+  assert.equal((await skippingAnswer).code, DECLINED);
+  report("a skipped sequence number is flagged, and unusual characters are spelled out");
+
   for (const entry of unsignedEntry(native, first, stranger.publicKey())) {
     await authorizeEntry(
       entry,
@@ -147,6 +164,11 @@ export async function checkConnect({ context, wallet, url, directory, deployment
 
   const declining = ask(app, "signTransaction", payment.toXDR());
   await popup.getByRole("heading", { name: "Sign a transaction" }).waitFor();
+  for (let click = 0; click < EARLY_CLICKS; click += 1) {
+    await popup.mouse.click(1, 1);
+    await popup.waitForTimeout(EARLY_CLICK_PAUSE);
+  }
+  assert.ok(await popup.getByRole("button", { name: "Approve" }).isDisabled(), "steady clicking must not reach the approval");
   await popup.getByRole("button", { name: "Decline" }).click();
   const declined = await declining;
   assert.equal(declined.code, DECLINED);
@@ -187,7 +209,28 @@ export async function checkConnect({ context, wallet, url, directory, deployment
   await popup.locator(`[data-account="${second}"]`).click();
   await approve(popup, "Connect");
   assert.deepEqual(await switching, { value: { address: second } });
+  const stale = ask(app, "connect");
+  await popup.locator(`[data-account="${second}"]`).click();
+  await wallet.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const request = indexedDB.open("wallet");
+        request.onerror = reject;
+        request.onsuccess = () => {
+          const erasing = request.result.transaction("records", "readwrite");
+          erasing.objectStore("records").clear();
+          erasing.oncomplete = resolve;
+        };
+      }),
+  );
+  await approve(popup, "Connect");
+  await popup.getByRole("heading", { name: "No disposable account yet" }).waitFor();
+  await popup.getByRole("button", { name: "Decline" }).click();
+  assert.equal((await stale).code, DECLINED);
+  report("an account of an erased wallet is not shared");
+
   await popup.getByRole("button", { name: "Lock" }).click();
+  assert.equal((await ask(app, "signTransaction", "AAAA")).code, INVALID);
   const waiting = ask(app, "connect");
   await popup.getByRole("heading", { name: "Open your wallet" }).waitFor();
   await popup.close();

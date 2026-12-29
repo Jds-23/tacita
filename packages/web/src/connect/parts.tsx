@@ -41,11 +41,16 @@ function useGuard(): Guard {
       clearTimeout(timer);
       timer = setTimeout(() => setIsReady(true), GUARD_MILLISECONDS);
     };
+    const restartEarlyClick = (): void => {
+      if (performance.now() - shownAt.current < GUARD_MILLISECONDS) restart();
+    };
     restart();
+    window.addEventListener("pointerdown", restartEarlyClick);
     window.addEventListener("focus", restart);
     document.addEventListener("visibilitychange", restart);
     return () => {
       clearTimeout(timer);
+      window.removeEventListener("pointerdown", restartEarlyClick);
       window.removeEventListener("focus", restart);
       document.removeEventListener("visibilitychange", restart);
     };

@@ -1315,6 +1315,7 @@ footer strong {
 }
 
 .connect-details dd {
+  overflow: hidden;
   font-weight: 560;
 }
 

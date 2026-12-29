@@ -593,6 +593,7 @@ function decodeTransaction(encoded: string, account: string): Decoded {
     content.sourceAccount === account ||
     content.operations.some(({ sourceAccount }) => sourceAccount !== null && baseAccount(sourceAccount) === account);
   if (!isNeeded) throw new InvalidRequest("The transaction does not need a signature from this account.");
+  const maySkipSequence = content.sourceAccount === account && (content.conditions?.minSeqNum ?? null) !== null;
   const details = [
     detail("Transaction account", content.source),
     detail("Maximum fee", `${units(BigInt(content.fee))} XLM`),
@@ -603,7 +604,10 @@ function decodeTransaction(encoded: string, account: string): Decoded {
     ...(content.soroban ? describeResources(content.soroban) : []),
     detail("Signatures already present", content.signatures),
   ];
-  const steps = content.operations.map((operation) => describeStep(operation, content, account));
+  const steps = content.operations.map((operation, index) => {
+    const step = describeStep(operation, content, account);
+    return index === 0 && maySkipSequence ? { ...step, danger: warnings(new Set([Danger.sequence, ...(step.danger ? [step.danger] : [])])) } : step;
+  });
   return { kind: "transaction", envelope: encoded, review: { address: account, details, steps } };
 }
 

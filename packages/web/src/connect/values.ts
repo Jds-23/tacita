@@ -9,7 +9,7 @@ const MAXIMUM_VALUE_DEPTH = 32;
 const MAXIMUM_PREDICATE_DEPTH = 8;
 const MILLISECONDS = 1_000;
 const LATEST_DATE_SECONDS = 8_640_000_000_000n;
-const HIDDEN_CHARACTERS = /[\p{C}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}\\]|(?! )\p{Zs}/gu;
+const UNSAFE_CHARACTERS = /[^\x20-\x7e]|\\/gu;
 const PLAIN_SYMBOL = /^(?!(?:true|false|void)$)[A-Za-z_][A-Za-z0-9_]*$/;
 const ASSET_CODE = /^[A-Za-z0-9]+$/;
 const PADDING = /\0+$/;
@@ -26,7 +26,7 @@ type CreditCode = xdr.AssetCode4 | xdr.AssetCode12;
 type AnyAsset = xdr.Asset | xdr.TrustLineAsset | xdr.ChangeTrustAsset;
 
 export const printable = (text: string): string =>
-  text.replace(HIDDEN_CHARACTERS, (character) => (character === "\\" ? "\\\\" : `\\u{${(character.codePointAt(0) ?? 0).toString(16)}}`));
+  text.replace(UNSAFE_CHARACTERS, (character) => (character === "\\" ? "\\\\" : `\\u{${(character.codePointAt(0) ?? 0).toString(16)}}`));
 
 export const hex = (bytes: Uint8Array): string => `0x${toHex(bytes)}`;
 

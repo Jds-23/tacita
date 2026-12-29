@@ -1,4 +1,5 @@
 import { messageOf } from "../errors";
+import type { SignRequest } from "../../../connect/src/protocol";
 import type { DisposableAccount } from "../wallet/protocol";
 import { Signer } from "./signer";
 import { Store } from "./store";
@@ -44,6 +45,20 @@ export class Access extends Store<AccessState> {
   async retry(): Promise<void> {
     this.#renew("The wallet is being read again.");
     await this.#detect();
+  }
+
+  check(request: SignRequest): Promise<unknown> {
+    return this.#signer.review(request);
+  }
+
+  async confirm(address: string): Promise<boolean> {
+    try {
+      await this.reloadAccounts();
+    } catch {
+      this.lock();
+    }
+    const state = this.state();
+    return state.phase === "open" && state.accounts.some((account) => account.address === address);
   }
 
   async reloadAccounts(): Promise<void> {

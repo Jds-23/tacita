@@ -84,6 +84,9 @@ function Unlock({ access }: { access: Access }) {
   };
   return (
     <form onSubmit={(event) => void submit(event)} className="stack">
+      <p>
+        Check the address bar first. Your passphrase belongs only on <strong>{window.location.host}</strong>, and the app that opened this window can replace it with another page.
+      </p>
       <label>
         Passphrase
         <input type="password" autoComplete="current-password" autoFocus value={passphrase} onChange={({ target }) => setPassphrase(target.value)} />
@@ -180,6 +183,19 @@ export function Popup({ link, access }: { link: Link; access: Access }) {
     finish(id, BROKEN, { title: "Request failed", text: "Nothing was signed. The app only learns that it failed.", problem });
   };
 
+  useEffect(() => {
+    if (!open || open.request.kind === "connect") return;
+    access.check(open.request).catch((error: unknown) => {
+      if (error instanceof InvalidRequest) fail(open.id, error);
+    });
+  }, [open, state.phase]);
+
+  const connect = async (id: string, address: string): Promise<void> => {
+    if (!(await access.confirm(address)) || link.state().open?.id !== id) return;
+    setConnected(address);
+    finish(id, { kind: "connected", address }, NOTICES.connected);
+  };
+
   const page = (): ReactNode => {
     if (state.phase !== "open" || (open && state.accounts.length === 0)) {
       return (
@@ -207,10 +223,7 @@ export function Popup({ link, access }: { link: Link; access: Access }) {
           key={id}
           accounts={state.accounts}
           onReload={() => access.reloadAccounts()}
-          onConnect={(address) => {
-            setConnected(address);
-            finish(id, { kind: "connected", address }, NOTICES.connected);
-          }}
+          onConnect={(address) => void connect(id, address)}
           onDecline={() => decline(id)}
         />
       );

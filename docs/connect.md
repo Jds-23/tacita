@@ -89,6 +89,10 @@ It does not learn your seed, your passphrase, your other accounts or your privat
 
 **Using the same account in two apps links them.** Use one account for each app. An app that is given your address can also pass it to others.
 
+The wallet window reads balances only when you press "Show balances". The Stellar server it asks then sees your IP address and all your disposable accounts together.
+
+The app can replace the page in the window it opened. Check the address bar before you type your passphrase.
+
 ## Limits
 
 - Testnet only.

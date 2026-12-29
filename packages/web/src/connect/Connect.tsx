@@ -5,6 +5,8 @@ import { balanceText, useAccountStates } from "../ui/accountStates";
 import { Problem } from "../ui/common";
 import { Decision, Title, WalletLink } from "./parts";
 
+const NO_ACCOUNTS: readonly DisposableAccount[] = [];
+
 interface ConnectProps {
   readonly accounts: readonly DisposableAccount[];
   readonly onReload: () => Promise<void>;
@@ -16,7 +18,8 @@ export function Connect({ accounts, onReload, onConnect, onDecline }: ConnectPro
   const [reloads, setReloads] = useState(0);
   const [chosen, setChosen] = useState<string>();
   const [problem, setProblem] = useState<string>();
-  const states = useAccountStates(accounts, reloads);
+  const [areBalancesShown, setAreBalancesShown] = useState(false);
+  const states = useAccountStates(areBalancesShown ? accounts : NO_ACCOUNTS, reloads);
   const reload = async (): Promise<void> => {
     setProblem(undefined);
     try {
@@ -40,11 +43,19 @@ export function Connect({ accounts, onReload, onConnect, onDecline }: ConnectPro
           <label key={address} data-account={address}>
             <input type="radio" name="account" value={address} checked={chosen === address} onChange={() => setChosen(address)} />
             <strong>Account {index + 1}</strong>
-            <span className="account-balance">{balanceText(states[address])}</span>
+            {areBalancesShown && <span className="account-balance">{balanceText(states[address])}</span>}
             <code>{address}</code>
           </label>
         ))}
       </fieldset>
+      {!areBalancesShown && (
+        <div className="stack">
+          <button type="button" className="secondary" onClick={() => setAreBalancesShown(true)}>
+            Show balances
+          </button>
+          <p className="hint">This asks a Stellar server about all these accounts at once, so that server can link them.</p>
+        </div>
+      )}
       <div className="row">
         <WalletLink>Make a new account in the wallet</WalletLink>
         <button type="button" className="quiet" onClick={() => void reload()}>
