@@ -8,12 +8,15 @@ import { Keypair } from "@stellar/stellar-sdk";
 import { checkConnect } from "./connect.mjs";
 import * as flows from "./flows.mjs";
 import { checkOutages, stellarServers } from "./outage.mjs";
+import { checkWalletConnect } from "./walletconnect.mjs";
 
 const PACKAGE = new URL("..", import.meta.url).pathname;
 const DIST = join(PACKAGE, "dist");
 const DIST_WITHOUT_FAUCET = join(PACKAGE, "../../target/web-without-faucet");
+const DIST_WITH_LOCAL_RELAY = join(PACKAGE, "../../target/web-local-relay");
 const SCREENSHOTS = join(PACKAGE, "../../target/web-screenshots");
 const FIXTURE_URL = "http://127.0.0.1:8799";
+const RELAY_ADDRESS = "127.0.0.1:8798";
 const DEVELOPMENT_URL = "http://127.0.0.1:5180";
 const FIXTURE_TRACES = [/fixture mode/i, /8799/, /installFixtureExtension/, /fixture extension/i, /x-fixture/i];
 const FORBIDDEN_CLAIMS = [/quantum[- ]safe/i, /128-bit post-quantum/i, /first post-quantum/i];
@@ -297,6 +300,24 @@ async function checkConnections(browser) {
   server.close();
 }
 
+async function checkRelayedConnections(browser) {
+  const built = spawnSync("bunx", ["vite", "build", "--logLevel", "warn", "--outDir", DIST_WITH_LOCAL_RELAY, "--emptyOutDir"], {
+    cwd: PACKAGE,
+    env: { ...process.env, WEB_WALLETCONNECT_RELAY: `ws://${RELAY_ADDRESS}` },
+    encoding: "utf8",
+  });
+  assert.equal(built.status, 0, built.stderr);
+  start("bun", ["dev/relay.ts"]);
+  await reachable(`http://${RELAY_ADDRESS}`);
+  const server = await serveDistribution(DIST_WITH_LOCAL_RELAY);
+  const wallet = await productionPage(browser, `http://127.0.0.1:${server.address().port}/`, { hasApps: true });
+  await flows.createWallet(wallet);
+  const capture = (page, name) => page.screenshot({ path: join(SCREENSHOTS, `${name}.png`), fullPage: true });
+  await checkWalletConnect({ context: wallet.context(), wallet, deployment, checkAccessibility, watchErrors, capture, report });
+  await wallet.context().close();
+  server.close();
+}
+
 async function fillWithdrawal(page, asset) {
   await flows.pick(page, "Withdraw");
   await page.getByRole("combobox").first().selectOption({ label: asset });
@@ -510,11 +531,12 @@ mkdirSync(SCREENSHOTS, { recursive: true });
 let browser;
 try {
   checkBundle();
-  await Promise.all([assertFree(FIXTURE_URL), assertFree(DEVELOPMENT_URL)]);
+  await Promise.all([FIXTURE_URL, DEVELOPMENT_URL, `http://${RELAY_ADDRESS}`].map(assertFree));
   start("bun", ["dev/server.ts"]);
   await reachable(`${FIXTURE_URL}/v1/status`);
   browser = await chromium.launch({ channel: "chrome", headless: true });
   await checkConnections(browser);
+  await checkRelayedConnections(browser);
   if (!process.argv.includes(CONNECT_FLAG)) {
     await checkProduction(browser);
     await checkFaucet(browser);
