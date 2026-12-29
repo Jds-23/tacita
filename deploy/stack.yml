@@ -220,6 +220,8 @@ Resources:
               readonly swap_file=/swapfile
               readonly swap_megabytes=1024
               readonly attempt_limit=5
+              readonly limit_command=/usr/local/sbin/limit-outbound-traffic
+              readonly limit_unit=limit-outbound-traffic.service
 
               report_result() {
                 local status=$?
@@ -245,14 +247,52 @@ Resources:
               echo "$swap_file none swap sw 0 0" >>/etc/fstab
               swapon "$swap_file"
 
-              retry dnf install -y amazon-ssm-agent aws-cfn-bootstrap awscli-2 docker jq util-linux-core
+              retry dnf install -y amazon-ssm-agent aws-cfn-bootstrap awscli-2 docker iproute-tc jq util-linux-core
               retry curl --fail --silent --show-error --location --max-time 180 --output "$compose_download" \
                 "https://github.com/docker/compose/releases/download/$compose_version/docker-compose-linux-aarch64"
               echo "$compose_sha256  $compose_download" | sha256sum --check
               install -D -m 0755 "$compose_download" "$compose_plugin"
               rm "$compose_download"
 
+              cat >"$limit_command" <<'LIMIT'
+              #!/bin/bash
+              set -euo pipefail
+
+              readonly outbound_rate=20mbit
+              readonly route_attempts=30
+
+              for ((attempt = 1; attempt <= route_attempts; attempt += 1)); do
+                interface="$(ip -json route show default | jq -r '.[0].dev // empty')"
+                if [ -n "$interface" ]; then
+                  exec tc qdisc replace dev "$interface" root cake bandwidth "$outbound_rate"
+                fi
+                sleep 1
+              done
+              echo "no default route, outbound traffic is not limited" >&2
+              exit 1
+              LIMIT
+              chmod 0755 "$limit_command"
+
+              cat >"/etc/systemd/system/$limit_unit" <<UNIT
+              [Unit]
+              Description=Limit outbound traffic
+              Wants=network-online.target
+              After=network-online.target
+              Before=docker.service
+
+              [Service]
+              Type=oneshot
+              RemainAfterExit=yes
+              ExecStart=$limit_command
+
+              [Install]
+              WantedBy=multi-user.target
+              RequiredBy=docker.service
+              UNIT
+
               install -d -m 0700 /opt/tacita
+              systemctl daemon-reload
+              systemctl enable --now "$limit_unit"
               systemctl enable --now amazon-ssm-agent
               systemctl enable --now docker
               docker compose version
@@ -270,6 +310,28 @@ Resources:
     Properties:
       AllocationId: !GetAtt PublicAddress.AllocationId
       InstanceId: !Ref Instance
+
+  OutboundTrafficAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub ${AWS::StackName}-outbound-traffic
+      AlarmDescription: Stops the server when it sends more than 5 GB within any 6 hours
+      Namespace: AWS/EC2
+      MetricName: NetworkOut
+      Dimensions:
+        - Name: InstanceId
+          Value: !Ref Instance
+      Statistic: Sum
+      Period: 21600
+      EvaluationPeriods: 1
+      Threshold: 5000000000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: missing
+      AlarmActions:
+        - !Sub arn:${AWS::Partition}:automate:${AWS::Region}:ec2:stop
+      Tags:
+        - Key: project
+          Value: tacita
 
   DeployDocument:
     Type: AWS::SSM::Document
@@ -310,6 +372,7 @@ Resources:
                   readonly lock_seconds=300
                   readonly healthy_seconds=600
                   readonly log_lines=20
+                  readonly compose_source=tacita-compose-source
                   readonly log_columns=240
                   readonly services_repository="$registry/tacita-services"
                   readonly web_repository="$registry/tacita-web"
@@ -385,6 +448,41 @@ Resources:
                       jq -r 'select(.State != "running" or (.Health != "" and .Health != "healthy")) | .Service' | sort -u)
                   }
 
+                  clean_up() {
+                    docker rm --force --volumes "$compose_source" >/dev/null 2>&1 || true
+                    rm -rf "$workspace"
+                  }
+
+                  copy_compose_file() {
+                    docker rm --force --volumes "$compose_source" >/dev/null 2>&1 || true
+                    docker create --name "$compose_source" --network none "$services_image" none >/dev/null ||
+                      fail "cannot open the services image"
+                    docker cp --quiet "$compose_source:/app/deploy/compose.yml" "$workspace/compose.yml" ||
+                      fail "the services image has no compose file"
+                    docker rm --force --volumes "$compose_source" >/dev/null
+                    if [ -L "$workspace/compose.yml" ] || [ ! -f "$workspace/compose.yml" ]; then
+                      fail "the compose file is not a regular file"
+                    fi
+                  }
+
+                  compose_problems() {
+                    jq --raw-output --arg services_image "$services_image" --arg web_image "$web_image" '
+                      def unexpected(allowed): (. // {} | keys_unsorted) - allowed | .[];
+                      (unexpected(["name", "networks", "services", "volumes"]) | select(startswith("x-") | not)),
+                      (select(.name != "tacita") | "name"),
+                      ((.volumes // {})[], (.networks // {})[] |
+                        unexpected(["name", "ipam"]), (select(.name | startswith("tacita_") | not) | "resource name")),
+                      (.services[] |
+                        unexpected(["cap_add", "cap_drop", "command", "depends_on", "entrypoint", "environment",
+                          "healthcheck", "image", "init", "logging", "mem_limit", "networks", "pids_limit", "ports",
+                          "read_only", "restart", "security_opt", "stop_grace_period", "sysctls", "tmpfs", "volumes",
+                          "working_dir"]),
+                        (select([.image] - [$services_image, $web_image] != []) | "image"),
+                        (select((.cap_add // []) - ["NET_BIND_SERVICE"] != []) | "cap_add"),
+                        (select((.security_opt // []) - ["no-new-privileges:true"] != []) | "security_opt"),
+                        (select([(.volumes // [])[].type] - ["volume"] != []) | "volumes"))
+                    ' "$1"
+                  }
                   deploy() {
                     [[ "$tag" =~ ^[0-9a-f]{40}$ ]] || fail "the tag is not a full commit hash"
                     cd "$directory" || fail "the server is not set up"
@@ -392,11 +490,12 @@ Resources:
                     exec 9>deploy.lock
                     flock --wait "$lock_seconds" 9 || fail "another deploy is still running"
 
-                    DOCKER_CONFIG="$(mktemp -d)"
-                    export DOCKER_CONFIG
-                    trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+                    workspace="$(mktemp -d "$directory/deploy.XXXXXX")"
+                    trap clean_up EXIT
+                    export DOCKER_CONFIG="$workspace/docker"
+                    mkdir "$DOCKER_CONFIG"
 
-                    local deployed_tag previous_tag
+                    local deployed_tag previous_tag problems
                     deployed_tag="$(recorded_tag deployed-tag)"
                     previous_tag="$(recorded_tag previous-tag)"
 
@@ -404,13 +503,17 @@ Resources:
                     remove_images_except "$tag" "$deployed_tag" "$previous_tag"
                     pull_missing_images
 
-                    docker run --rm --network none --entrypoint cat "$services_image" /app/deploy/compose.yml >compose.yml.new ||
-                      fail "the services image has no compose file"
-                    printf 'REGISTRY=%s\nTAG=%s\nSITE_ADDRESS=%s\n' "$registry" "$tag" "$site_address" >.env.new
-                    docker compose --file compose.yml.new --env-file .env.new config --quiet ||
+                    copy_compose_file
+                    printf 'REGISTRY=%s\nTAG=%s\nSITE_ADDRESS=%s\n' "$registry" "$tag" "$site_address" >"$workspace/.env"
+                    docker compose --project-directory "$directory" --file "$workspace/compose.yml" --env-file "$workspace/.env" \
+                      config --no-env-resolution --format json >"$workspace/checked.json" ||
                       fail "the compose file is not valid"
-                    mv compose.yml.new compose.yml
-                    mv .env.new .env
+                    problems="$(compose_problems "$workspace/checked.json")" || fail "cannot check the compose file"
+                    if [ -n "$problems" ]; then
+                      fail "the compose file is not allowed to set: $(sort -u <<<"$problems" | tr '\n' ' ' | cut -c "1-$log_columns")"
+                    fi
+                    mv "$workspace/checked.json" compose.yml
+                    mv "$workspace/.env" .env
 
                     if ! docker compose --progress quiet up --detach --remove-orphans --wait --wait-timeout "$healthy_seconds"; then
                       show_unhealthy_services
@@ -504,6 +607,8 @@ Resources:
         BudgetName: !Sub ${AWS::StackName}-monthly
         BudgetType: COST
         TimeUnit: MONTHLY
+        CostTypes:
+          IncludeCredit: false
         BudgetLimit:
           Amount: 15
           Unit: USD

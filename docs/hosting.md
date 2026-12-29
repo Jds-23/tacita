@@ -8,7 +8,7 @@ How the Stellar testnet demo is hosted at `https://tacita.joydeeeep.com`. This d
 - Docker Compose runs four containers from `deploy/compose.yml`: `web`, `indexer`, `relayer` and `faucet`. Only `web` is reachable from outside.
 - `web` is Caddy. It serves the app, gets the HTTPS certificate and passes `/v1/status`, `/v1/leaves` and `/v1/events` to the indexer, `/v1/quote` and `/v1/submit` to the relayer, and `/v1/faucet` to the faucet.
 - Two ECR repositories, `tacita-services` and `tacita-web`, hold the images. An image is tagged with the full commit hash.
-- `deploy/stack.yml` creates all of this in AWS, together with the deploy role, the `Tacita-Deploy` command and a monthly budget alarm.
+- `deploy/stack.yml` creates all of this in AWS, together with the deploy role, the `Tacita-Deploy` command, a traffic alarm and a monthly budget alarm.
 
 ## Deploy
 
@@ -16,7 +16,7 @@ A push to `master` runs `.github/workflows/deploy.yml`. A push that changes only
 
 1. It checks the repository settings and the commit. If a setting is missing, it says so and deploys nothing.
 2. It builds the two arm64 images and pushes them to ECR. An image that already exists is not built again.
-3. It runs `Tacita-Deploy` on the server. The server pulls both images, takes `compose.yml` from the services image and waits until all containers are healthy.
+3. It runs `Tacita-Deploy` on the server. The server pulls both images, copies `compose.yml` out of the services image without running it, refuses settings that could reach the host, and waits until all containers are healthy. A new kind of setting in `deploy/compose.yml` must first be allowed in `deploy/stack.yml`.
 4. It runs `deploy/smoke https://tacita.joydeeeep.com`.
 
 The workflow is the only CI. It runs no tests; `scripts/check*` stay local. The site can be briefly unavailable while containers are replaced, and the relayer can take up to 90 seconds to stop.
@@ -43,6 +43,29 @@ In the browser this is Actions, deploy, Run workflow. An empty commit deploys th
 - Nothing rolls back by itself. If the server reports that a version did not become healthy, or the smoke test fails, the run turns red and the server may be left on the new version. Roll back to the last good commit.
 - The next push to `master` deploys `master` again, so revert the bad commit too.
 
+If GitHub is unavailable, deploy a commit whose images are already in ECR directly:
+
+```
+aws ssm send-command --region us-east-1 --document-name Tacita-Deploy --instance-ids <InstanceId> --parameters Tag=<hash>
+```
+
+Read the result with `aws ssm get-command-invocation --region us-east-1 --command-id <CommandId> --instance-id <InstanceId>`.
+
+## Traffic limits
+
+- The server sends at most 20 Mbit/s. This is set at every boot, and Docker does not start without it. Incoming traffic is not limited.
+- A CloudWatch alarm, `tacita-outbound-traffic`, stops the server when it sends more than 5 GB within any 6 hours. The site is then down until someone starts it. No mail is sent.
+
+To restart after such a stop, wait until 6 hours after the stop and check that the alarm is no longer in `ALARM`:
+
+```
+aws cloudwatch describe-alarms --region us-east-1 --alarm-names tacita-outbound-traffic \
+  --query 'MetricAlarms[0].StateValue' --output text
+aws ec2 start-instances --region us-east-1 --instance-ids <InstanceId>
+```
+
+The address, keys and data stay, and the containers start by themselves. If you start it earlier, the old traffic still counts: the alarm can stop the server again, or stay in `ALARM` and not stop it a second time.
+
 ## Repository settings
 
 | Name | Kind | Value |
@@ -60,7 +83,13 @@ The deploy role trusts only the `master` branch of this repository, identified b
 
 You need the AWS CLI with rights to create the stack, and `gh` with admin rights on the repository. Run the commands from the repository root.
 
-1. Create the stack. It waits for the server's first boot. The budget alarm writes to the address you give; do not commit it.
+1. Create the role that lets CloudWatch stop a server. This is needed once per AWS account. If it says that the role name has been taken, the role is already there.
+
+   ```
+   aws iam create-service-linked-role --aws-service-name events.amazonaws.com
+   ```
+
+2. Create the stack. It waits for the server's first boot. The budget alarm writes to the address you give; do not commit it.
 
    ```
    aws cloudformation deploy --region us-east-1 --stack-name tacita \
@@ -70,16 +99,16 @@ You need the AWS CLI with rights to create the stack, and `gh` with admin rights
 
    An AWS account can hold only one identity provider for GitHub Actions. If yours already has one, creating the stack fails until the template uses it.
 
-2. Read the outputs.
+3. Read the outputs.
 
    ```
    aws cloudformation describe-stacks --region us-east-1 --stack-name tacita \
      --query 'Stacks[0].Outputs'
    ```
 
-3. Add a DNS `A` record for `tacita.joydeeeep.com` with the value of `PublicIp`. Turn proxying off ("DNS only" in Cloudflare). Caddy needs the name to reach the server to get its certificate.
+4. Add a DNS `A` record for `tacita.joydeeeep.com` with the value of `PublicIp`. Turn proxying off ("DNS only" in Cloudflare). Caddy needs the name to reach the server to get its certificate.
 
-4. Set the repository settings.
+5. Set the repository settings.
 
    ```
    aws cloudformation describe-stacks --region us-east-1 --stack-name tacita \
@@ -90,7 +119,7 @@ You need the AWS CLI with rights to create the stack, and `gh` with admin rights
    gh variable set SITE_HOST --repo Jds-23/tacita --body tacita.joydeeeep.com
    ```
 
-5. Push to `master`. If the code is already there, run the workflow by hand with an empty commit.
+6. Push to `master`. If the code is already there, run the workflow by hand with an empty commit.
 
 ## State and keys
 
@@ -137,14 +166,16 @@ About $11 a month. This is an estimate from list prices in `us-east-1`, not a me
 | 16 GB gp3 disk | $1.30 |
 | Image storage | under $0.50 |
 
-The budget is $15 a month. It sends mail when spending passes $12 or is forecast to pass $15. It does not stop anything.
+The budget is $15 a month. It sends mail when spending passes $12 or is forecast to pass $15, not counting credits. It does not stop anything.
+
+Outgoing traffic costs $0.09 per GB after the first 100 GB a month, which the whole AWS account shares. Traffic held just under the alarm for a whole month would be about 610 GB, or $46.
 
 ## Known limits
 
 - One server, no standby. If it stops, the site is down.
 - The services see only the proxy's address, so all visitors share the per-client limits. One busy visitor can use up the faucet or the relayer for everyone.
 - The server has little memory and does not burst beyond its CPU credits.
-- No monitoring or alerts apart from the budget.
+- No monitoring or alerts apart from the budget and the traffic alarm.
 - Keys and journals are not backed up.
 - It depends on public RPC servers and friendbot, and on testnet keeping the deployed contracts.
 
