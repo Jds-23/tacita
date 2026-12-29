@@ -62,17 +62,11 @@ services:
     healthcheck:
       test:
         - CMD
-        - curl
-        - -fsS
-        - --max-time
-        - "5"
-        - -o
-        - /dev/null
-        - -H
-        - "content-type: application/json"
-        - -d
-        - '{"operation":"transfer"}'
-        - http://127.0.0.1:8702/v1/quote
+        - bash
+        - -c
+        - |
+          status="$$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' -H 'content-type: application/json' -d '{"operation":"transfer"}' http://127.0.0.1:8702/v1/quote)"
+          [[ "$$status" == 200 || "$$status" == 429 ]]
       interval: 15s
       timeout: 8s
       retries: 6
@@ -97,7 +91,13 @@ services:
     mem_limit: 128m
     stop_grace_period: 60s
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "--max-time", "5", "-o", "/dev/null", "http://127.0.0.1:8703/v1/faucet"]
+      test:
+        - CMD
+        - bash
+        - -c
+        - |
+          status="$$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8703/v1/faucet)"
+          [[ "$$status" == 200 || "$$status" == 429 ]]
       interval: 15s
       timeout: 8s
       retries: 6

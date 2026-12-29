@@ -45,7 +45,7 @@ RUN apt-get update \
   && useradd --uid 10001 --gid 10001 --home-dir /data --no-create-home --shell /usr/sbin/nologin tacita \
   && install --directory --owner 10001 --group 10001 --mode 0700 /data
 WORKDIR /app
-COPY --from=services-build /out/ /usr/local/bin/
+COPY --from=services-build /out/indexer /out/relayer /out/faucet /usr/local/bin/
 COPY deployments/testnet.json deployments/testnet.json
 COPY deploy/compose.yml deploy/relayer-policy.json deploy/faucet-policy.json deploy/
 COPY --chmod=0755 deploy/start-relayer deploy/start-relayer
