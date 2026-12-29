@@ -79,8 +79,6 @@ const Danger = {
   approval: "This lets another address spend tokens later without asking again.",
   nestedMove: "A call inside this request moves tokens out of the account.",
   admin: "This uses the admin rights of a token.",
-  borrowing: "This borrows. If the collateral loses value, others can take it to repay the loan.",
-  otherParty: "Another address pays, owns the position or receives the tokens.",
   unknown: "This app could not fully read this operation.",
 } as const;
 
@@ -113,7 +111,7 @@ interface Content {
   readonly signatures: number;
 }
 
-type AuthorizedCall = Pick<ContractCall, "contract" | "name" | "arguments">;
+type AuthorizedCall = Pick<ContractCall, "contract" | "name" | "arguments" | "asks">;
 
 const detail = (label: string, value: string | number | bigint): Detail => ({ label, value: String(value) });
 
@@ -146,15 +144,9 @@ function describeInvocation(call: xdr.InvokeContractArgs, scope: CallScope, isNe
   if (isNested && move && isAddress(call.args[move.owner], scope.account)) scope.dangers.add(Danger.nestedMove);
   if (name === APPROVE) scope.dangers.add(Danger.approval);
   if (ADMIN_CALLS.has(name)) scope.dangers.add(Danger.admin);
-  return { contract: named(plainAddress(call.contractAddress)), name: text(call.functionName), arguments: argumentsOf(call) };
-}
-
-function blendDetails(call: xdr.InvokeContractArgs, scope: CallScope): Detail[] {
-  const reading = readBlend(call, scope.account);
-  if (!reading) return [];
-  if (reading.isBorrowing) scope.dangers.add(Danger.borrowing);
-  if (reading.involvesOthers) scope.dangers.add(Danger.otherParty);
-  return numbered("Asks Blend to", reading.requests);
+  const blend = readBlend(call, scope.account);
+  for (const risk of blend?.risks ?? []) scope.dangers.add(risk);
+  return { contract: named(plainAddress(call.contractAddress)), name: text(call.functionName), arguments: argumentsOf(call), asks: blend?.asks ?? [] };
 }
 
 function describeCreation(
@@ -170,6 +162,7 @@ function describeCreation(
   return {
     contract: NEW_CONTRACT,
     name: CREATE_NAME,
+    asks: [],
     arguments: [executable(code), ...from, ...constructorArgs.map((value) => `constructor argument ${scValue(value)}`)],
   };
 }
@@ -194,6 +187,7 @@ function describeTree(tree: xdr.SorobanAuthorizedInvocation, scope: CallScope, i
 }
 
 const callDetails = (call: AuthorizedCall): Detail[] => [
+  ...numbered("Asks Blend to", call.asks),
   detail("Contract", call.contract),
   detail("Function", call.name),
   ...(call.arguments.length === 0 ? [detail("Arguments", "none")] : call.arguments.map((value, index) => detail(`Argument ${index + 1}`, value))),
@@ -220,7 +214,7 @@ function describeHost(host: xdr.HostFunction, scope: CallScope): Body {
   switch (host.type) {
     case "hostFunctionTypeInvokeContract": {
       const call = describeInvocation(host.invokeContract, scope, false);
-      return { title: `Call ${call.name}`, details: [...blendDetails(host.invokeContract, scope), ...callDetails(call)] };
+      return { title: `Call ${call.name}`, details: callDetails(call) };
     }
     case "hostFunctionTypeCreateContract":
       return { title: "Create a contract", details: callDetails(describeCreation(host.createContract, [], scope)) };
@@ -635,14 +629,12 @@ function decodeAuthorization(encoded: string, account: string): Decoded {
   }
   const scope: CallScope = { account, dangers: new Set() };
   const call = describeTree(content.invocation, scope, false);
-  const called = content.invocation.function;
-  const blend = called.type === "sorobanAuthorizedFunctionTypeContractFn" ? blendDetails(called.contractFn, scope) : [];
   const details = [
     detail("Authorizing account", isBound ? account : "The request does not name the account it is for."),
     detail("Valid until ledger", content.signatureExpirationLedger),
     detail("Nonce", content.nonce),
   ];
-  const step: Step = { title: `Authorize ${call.name}`, details: [...blend, ...callDetails(call)], calls: call.calls, danger: warnings(scope.dangers) };
+  const step: Step = { title: `Authorize ${call.name}`, details: callDetails(call), calls: call.calls, danger: warnings(scope.dangers) };
   return { kind: "authEntry", preimage, review: { address: account, details, steps: [step] } };
 }
 

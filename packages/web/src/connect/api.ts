@@ -10,6 +10,7 @@ export interface ContractCall {
   readonly contract: string;
   readonly name: string;
   readonly arguments: readonly string[];
+  readonly asks: readonly string[];
   readonly calls: readonly ContractCall[];
 }
 

@@ -36,6 +36,7 @@ function Calls({ calls, label }: { calls: readonly ContractCall[]; label: string
           <p>
             Calls <code className="connect-function">{readable(call.name)}</code> on contract <code>{readable(call.contract)}</code>
           </p>
+          {call.asks.length > 0 && <p>Asks Blend to: {readable(call.asks.join("; "))}</p>}
           {call.arguments.length > 0 && (
             <ol className="connect-arguments" aria-label="Arguments">
               {call.arguments.map((argument, order) => (
