@@ -17,6 +17,9 @@ export const endpoints = __FIXTURE__
   ? { rpc: [`${FIXTURE_URL}/rpc`], relayer: FIXTURE_URL, indexer: FIXTURE_URL, faucet: FIXTURE_URL }
   : { rpc: deployment.rpc_urls, relayer: __RELAYER_URL__, indexer: __INDEXER_URL__, faucet: __FAUCET_URL__ };
 export const hasFaucet = endpoints.faucet !== "";
+export const walletConnectId = __WALLETCONNECT_ID__;
+export const walletConnectRelay = __WALLETCONNECT_RELAY__;
+export const hasWalletConnect = walletConnectId !== "";
 
 export const rpcHosts: readonly string[] = endpoints.rpc.map((url) => new URL(url).host);
 export const network = { passphrase: deployment.network_passphrase, id: deployment.network_id } as const;

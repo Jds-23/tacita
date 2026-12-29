@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { type Plugin, defineConfig } from "vite";
@@ -11,13 +12,19 @@ const LOCAL_RELAYER = "http://127.0.0.1:8702";
 const LOCAL_INDEXER = "http://127.0.0.1:8701";
 const LOCAL_FAUCET = "http://127.0.0.1:8703";
 const FIXTURE_MODE = "fixture";
-const PAGES = ["index.html", "connect.html"];
+const CONNECT_PAGE = "connect.html";
+const PAGES = ["index.html", CONNECT_PAGE];
+const WALLETCONNECT_ID = "9270e0a0c9a384a30c40c5b404b50f89";
+const WALLETCONNECT_RELAY = "wss://relay.walletconnect.org";
+const WALLETCONNECT_VERIFIER = "https://verify.walletconnect.org";
 const THEME_SCRIPT = `document.documentElement.dataset.theme=localStorage.getItem("theme")??(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")`;
 
 const repository = fileURLToPath(new URL("../..", import.meta.url));
 const relayerUrl = process.env.WEB_RELAYER_URL ?? LOCAL_RELAYER;
 const indexerUrl = process.env.WEB_INDEXER_URL ?? LOCAL_INDEXER;
 const faucetUrl = process.env.WEB_FAUCET_URL ?? LOCAL_FAUCET;
+const walletConnectId = process.env.WEB_WALLETCONNECT_ID ?? WALLETCONNECT_ID;
+const walletConnectRelay = process.env.WEB_WALLETCONNECT_RELAY ?? WALLETCONNECT_RELAY;
 
 function testRunTransaction(step: string): string {
   const hash = testRun.find((entry) => entry.step === step)?.measured?.hash;
@@ -25,9 +32,10 @@ function testRunTransaction(step: string): string {
   return hash;
 }
 
-function contentPolicy(): string {
+function contentPolicy(page: string): string {
   const scriptHash = createHash("sha256").update(THEME_SCRIPT).digest("base64");
-  const origins = [...deployment.rpc_urls, relayerUrl, indexerUrl, faucetUrl].filter((url) => url !== "").map((url) => new URL(url).origin);
+  const connectUrls = page === CONNECT_PAGE && walletConnectId !== "" ? [walletConnectRelay, WALLETCONNECT_VERIFIER] : [];
+  const origins = [...deployment.rpc_urls, relayerUrl, indexerUrl, faucetUrl, ...connectUrls].filter((url) => url !== "").map((url) => new URL(url).origin);
   return [
     "default-src 'self'",
     `script-src 'self' 'wasm-unsafe-eval' 'sha256-${scriptHash}'`,
@@ -46,11 +54,11 @@ function page(isBuild: boolean): Plugin {
     name: "page",
     transformIndexHtml: {
       order: "pre",
-      handler: (html) => ({
+      handler: (html, { filename }) => ({
         html: html.replaceAll("%PRODUCT_NAME%", PRODUCT_NAME),
         tags: [
           ...(isBuild
-            ? [{ tag: "meta", attrs: { "http-equiv": "Content-Security-Policy", content: contentPolicy() }, injectTo: "head-prepend" as const }]
+            ? [{ tag: "meta", attrs: { "http-equiv": "Content-Security-Policy", content: contentPolicy(basename(filename)) }, injectTo: "head-prepend" as const }]
             : []),
           { tag: "script", children: THEME_SCRIPT, injectTo: "head" as const },
         ],
@@ -76,6 +84,8 @@ export default defineConfig(({ command, mode }) => {
       __RELAYER_URL__: JSON.stringify(relayerUrl),
       __INDEXER_URL__: JSON.stringify(indexerUrl),
       __FAUCET_URL__: JSON.stringify(faucetUrl),
+      __WALLETCONNECT_ID__: JSON.stringify(walletConnectId),
+      __WALLETCONNECT_RELAY__: JSON.stringify(walletConnectRelay),
     },
     worker: { format: "es" },
     server: { host: "127.0.0.1", port: 5180, fs: { allow: [repository] } },
