@@ -1,12 +1,12 @@
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { type FormEvent, type ReactNode, useState } from "react";
 import { AmountError, describe, parseAmount, plainUnits } from "../amount";
-import { type AccountState, accountState } from "../chain/stellar";
 import { nativeAsset } from "../config";
 import { disclose, shorten } from "../disclosure";
 import { messageOf } from "../errors";
 import type { Intent } from "../operation";
 import type { Session } from "../session";
-import type { DisposableAccount, Snapshot } from "../wallet/protocol";
+import type { Snapshot } from "../wallet/protocol";
+import { type Known, balanceText, isPresent, useAccountStates } from "./accountStates";
 import { CopyButton, ExplorerLink, Problem } from "./common";
 import { Envelope } from "./Envelope";
 import { SecretDialog } from "./SecretDialog";
@@ -16,37 +16,11 @@ const FIRST_FUNDING = 5n * 10n ** BigInt(nativeAsset.decimals);
 const FEE_ALLOWANCE = 10n ** BigInt(nativeAsset.decimals - 1);
 
 type Mode = "fund" | "shield";
-type Known = AccountState | "missing" | "failed" | undefined;
 
 interface Choice {
   readonly mode: Mode;
   readonly address: string;
   readonly amount: string;
-}
-
-function useAccountStates(accounts: readonly DisposableAccount[], ledger: number): Readonly<Record<string, Known>> {
-  const [states, setStates] = useState<Readonly<Record<string, Known>>>({});
-  useEffect(() => {
-    let isCurrent = true;
-    for (const { address } of accounts) {
-      accountState(address).then(
-        (state) => isCurrent && setStates((known) => ({ ...known, [address]: state ?? "missing" })),
-        () => isCurrent && setStates((known) => ({ ...known, [address]: known[address] ?? "failed" })),
-      );
-    }
-    return () => {
-      isCurrent = false;
-    };
-  }, [accounts.length, ledger]);
-  return states;
-}
-
-const isPresent = (state: Known): state is AccountState => typeof state === "object";
-
-function balanceText(state: Known): string {
-  if (state === undefined) return "Reading…";
-  if (state === "failed") return "Could not be read";
-  return state === "missing" ? "Not funded yet" : describe(state.balance, nativeAsset.id, false);
 }
 
 function spendable(state: Known): bigint {
