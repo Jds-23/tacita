@@ -1,6 +1,6 @@
 import { type FormEvent, type ReactNode, useState } from "react";
 import { AmountError, describe, parseAmount, plainUnits } from "../amount";
-import { nativeAsset } from "../config";
+import { hasWalletConnect, nativeAsset } from "../config";
 import { disclose, shorten } from "../disclosure";
 import { messageOf } from "../errors";
 import type { Intent } from "../operation";
@@ -9,9 +9,11 @@ import type { Snapshot } from "../wallet/protocol";
 import { type Known, balanceText, isPresent, useAccountStates } from "./accountStates";
 import { CopyButton, ExplorerLink, Problem } from "./common";
 import { Envelope } from "./Envelope";
+import { LinkIcon } from "./icons";
 import { SecretDialog } from "./SecretDialog";
 
 const ADDRESS_LENGTH = 8;
+const CONNECT_PAGE = "./connect.html";
 const FIRST_FUNDING = 5n * 10n ** BigInt(nativeAsset.decimals);
 const FEE_ALLOWANCE = 10n ** BigInt(nativeAsset.decimals - 1);
 
@@ -173,6 +175,16 @@ export function Accounts({ session, snapshot, tabs, onReview }: AccountsProps) {
         <button type="button" className={accounts.length > 0 ? "secondary" : "primary"} onClick={() => void create()}>
           New disposable account
         </button>
+        {hasWalletConnect && accounts.length > 0 && (
+          <div>
+            <a className="connect-wallet-link" href={CONNECT_PAGE} target="_blank" rel="noreferrer noopener">
+              Connect to an app
+              <LinkIcon />
+              <span className="visually-hidden">, opens a new tab</span>
+            </a>
+            <p className="hint">Use an account in another Stellar app, through WalletConnect.</p>
+          </div>
+        )}
       </section>
       <Envelope disclosure={disclose(toIntent(shown), snapshot.crowd[nativeAsset.id] ?? 0)} seed={snapshot.addressId} />
       {exported && (

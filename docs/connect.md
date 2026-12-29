@@ -1,6 +1,6 @@
 # Connect
 
-`packages/connect` (`@tacita/connect`) lets an app ask a Tacita disposable account for its address and its signature. A disposable account is an ordinary public Stellar account with no on-chain link to you. The app opens a Tacita window, and you approve each request there. The app never receives a key.
+An app can ask a Tacita disposable account for its address and its signature in two ways. A disposable account is an ordinary public Stellar account with no on-chain link to you. With `packages/connect` (`@tacita/connect`), the app opens a Tacita window and you approve each request there. With [WalletConnect](#connect-with-walletconnect), you paste the app's link into Tacita and approve each request in that tab. The app never receives a key.
 
 Testnet only. The kit and the wallet are unaudited.
 
@@ -79,7 +79,7 @@ The kit accepts messages only from the window it opened and from the origin of `
 
 ## What an app learns
 
-It learns:
+Through the window, it learns:
 
 - the address you choose, and with it that account's public balance and history;
 - the signatures you approve;
@@ -93,15 +93,48 @@ The wallet window reads balances only when you press "Show balances". The Stella
 
 The app can replace the page in the window it opened. Check the address bar before you type your passphrase.
 
+## Connect with WalletConnect
+
+An app that already offers WalletConnect on `stellar:testnet` needs no change and no kit of ours. This was built for apps such as Blend's testnet site.
+
+1. In the app, choose WalletConnect and copy the link.
+2. In Tacita, open Accounts and press "Connect to an app". `connect.html` opens in its own tab.
+3. Paste the link and press Continue.
+4. Unlock your wallet, pick one account and approve.
+5. Each later request appears in that tab. Read it, then approve or decline.
+
+Keep the tab open. Sessions are kept only in memory, so Lock, the idle lock, closing the tab or reloading it ends the session. To continue, copy a new link in the app.
+
+| Accepted | Value |
+|---|---|
+| Chain | `stellar:testnet` |
+| Methods | `stellar_signXDR`, `stellar_signAuthEntry` |
+
+Sign-and-submit and message signing are not supported. The app must send a signed transaction to the network itself.
+
+One tab serves one app. A request expires after about five minutes.
+
+The name the app shows is its own claim. Tacita shows whether WalletConnect could confirm the app's web address. Check it before you approve.
+
+The app learns one address, the one you pick, with that account's public balance and history, and the signatures you approve. Messages between the app and Tacita are encrypted and pass through the WalletConnect relay. The relay sees your IP address, the timing of messages and the project id.
+
+The WalletConnect SDK is pinned to 2.21.8, the last release under Apache-2.0. That version no longer gets updates.
+
+`WEB_WALLETCONNECT_ID` sets the Reown project id when the wallet is built. An empty value turns the feature off.
+
 ## Limits
 
 - Testnet only.
 - No `signMessage` and no fee bump transactions.
+
+The window that the kit opens also has these limits:
+
 - The request that opens the window must come from a click, or the browser blocks it.
 - Keep the window open. A later request reuses it, also after `await`. If you close it, connect again from a click.
-- A page served with `Cross-Origin-Opener-Policy: same-origin` cannot work, because the header cuts the link between the page and the window.
-- Not published on npm. Build it from this repository: `cd packages/connect && bun install && bun run build`, then add it with a `file:` path.
-- Unaudited.
+- A page served with `Cross-Origin-Opener-Policy: same-origin` cannot use it, because the header cuts the link between the page and the window.
+- The kit is not published on npm. Build it from this repository: `cd packages/connect && bun install && bun run build`, then add it with a `file:` path.
+
+The kit and the wallet are unaudited.
 
 ## Example
 
@@ -120,5 +153,11 @@ VITE_WALLET_URL=https://tacita.joydeeeep.com/connect.html bun run dev
 ```
 
 Run an app on a different origin from the wallet. The example refuses to start on the wallet's origin.
+
+To try WalletConnect without a third-party site, set `VITE_WALLETCONNECT_ID` to a Reown project id. The example then also offers the kit's WalletConnect module, limited to `stellar:testnet`. Press Connect wallet, choose WalletConnect and copy the link. Without the variable the module is not loaded.
+
+```sh
+VITE_WALLETCONNECT_ID=<project id> bun run dev
+```
 
 The example lists its wallet modules one by one. In our Vite build, the kit's `defaultModules()` failed because its MetaMask dependency imports another kit package that is not installed.

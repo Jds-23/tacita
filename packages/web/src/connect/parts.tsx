@@ -1,10 +1,13 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import type { Trust } from "./source";
 
 const GUARD_MILLISECONDS = 700;
 const WALLET_PAGE = "./";
 const UNSEEN_CHARACTERS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
 export const readable = (text: string): string => text.replace(UNSEEN_CHARACTERS, (character) => `\\u{${character.codePointAt(0)?.toString(16)}}`);
+
+export type Place = "window" | "tab";
 
 export function Title({ children }: { children: ReactNode }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -60,21 +63,32 @@ function useGuard(): Guard {
 
 interface DecisionProps {
   readonly action: string;
+  readonly trust: Trust;
   readonly isBlocked: boolean;
   readonly onAccept: () => void;
   readonly onDecline: () => void;
 }
 
-export function Decision({ action, isBlocked, onAccept, onDecline }: DecisionProps) {
+export function Decision({ action, trust, isBlocked, onAccept, onDecline }: DecisionProps) {
   const { isReady, allows } = useGuard();
+  const [isTrustedAnyway, setIsTrustedAnyway] = useState(false);
+  const isRefused = trust === "scam" || (trust === "mismatch" && !isTrustedAnyway);
   return (
-    <div className="connect-decision">
-      <button type="button" className="secondary" onClick={onDecline}>
-        Decline
-      </button>
-      <button type="button" className="primary" disabled={!isReady || isBlocked} onClick={() => allows() && onAccept()}>
-        {action}
-      </button>
-    </div>
+    <>
+      {trust === "mismatch" && (
+        <label className="connect-override">
+          <input type="checkbox" checked={isTrustedAnyway} onChange={({ target }) => setIsTrustedAnyway(target.checked)} />
+          I trust this app anyway
+        </label>
+      )}
+      <div className="connect-decision">
+        <button type="button" className="secondary" onClick={onDecline}>
+          Decline
+        </button>
+        <button type="button" className="primary" disabled={!isReady || isBlocked || isRefused} onClick={() => allows() && onAccept()}>
+          {action}
+        </button>
+      </div>
+    </>
   );
 }
