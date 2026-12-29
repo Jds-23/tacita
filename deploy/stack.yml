@@ -1,0 +1,546 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Tacita testnet demo on one small server, with image repositories, GitHub deploys and a cost alarm.
+
+Parameters:
+  GitHubRepository:
+    Type: String
+    Default: Jds-23/tacita
+    AllowedPattern: ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$
+  GitHubOwnerId:
+    Type: String
+    Default: "67229156"
+    AllowedPattern: ^[0-9]+$
+  GitHubRepositoryId:
+    Type: String
+    Default: "1516032086"
+    AllowedPattern: ^[0-9]+$
+  SiteAddress:
+    Type: String
+    Default: tacita.joydeeeep.com
+    AllowedPattern: ^[a-z0-9-]+(\.[a-z0-9-]+)+$
+  BudgetEmail:
+    Type: String
+    NoEcho: true
+    AllowedPattern: ^[^@\s]+@[^@\s]+\.[^@\s]+$
+
+Resources:
+  ServicesRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: tacita-services
+      EmptyOnDelete: true
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {
+            "rules": [
+              {
+                "rulePriority": 1,
+                "description": "Keep the last 5 tagged images",
+                "selection": {
+                  "tagStatus": "tagged",
+                  "tagPatternList": ["*"],
+                  "countType": "imageCountMoreThan",
+                  "countNumber": 5
+                },
+                "action": { "type": "expire" }
+              },
+              {
+                "rulePriority": 2,
+                "description": "Drop untagged images after a day",
+                "selection": {
+                  "tagStatus": "untagged",
+                  "countType": "sinceImagePushed",
+                  "countUnit": "days",
+                  "countNumber": 1
+                },
+                "action": { "type": "expire" }
+              }
+            ]
+          }
+      Tags:
+        - Key: project
+          Value: tacita
+
+  WebRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: tacita-web
+      EmptyOnDelete: true
+      ImageTagMutability: IMMUTABLE
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {
+            "rules": [
+              {
+                "rulePriority": 1,
+                "description": "Keep the last 5 tagged images",
+                "selection": {
+                  "tagStatus": "tagged",
+                  "tagPatternList": ["*"],
+                  "countType": "imageCountMoreThan",
+                  "countNumber": 5
+                },
+                "action": { "type": "expire" }
+              },
+              {
+                "rulePriority": 2,
+                "description": "Drop untagged images after a day",
+                "selection": {
+                  "tagStatus": "untagged",
+                  "countType": "sinceImagePushed",
+                  "countUnit": "days",
+                  "countNumber": 1
+                },
+                "action": { "type": "expire" }
+              }
+            ]
+          }
+      Tags:
+        - Key: project
+          Value: tacita
+
+  WebTrafficSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Public web traffic to the Tacita demo
+      SecurityGroupIngress:
+        - Description: HTTP
+          IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+        - Description: HTTPS
+          IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+        - Description: HTTP/3
+          IpProtocol: udp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - Key: project
+          Value: tacita
+
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: pull-images
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: LogInToRegistry
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              - Sid: PullTacitaImages
+                Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                Resource:
+                  - !GetAtt ServicesRepository.Arn
+                  - !GetAtt WebRepository.Arn
+              - Sid: NeverReadAccountParameters
+                Effect: Deny
+                Action:
+                  - ssm:GetParameter
+                  - ssm:GetParameters
+                Resource: "*"
+      Tags:
+        - Key: project
+          Value: tacita
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref InstanceRole
+
+  Instance:
+    Type: AWS::EC2::Instance
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Retain
+    CreationPolicy:
+      ResourceSignal:
+        Count: 1
+        Timeout: PT20M
+    Properties:
+      ImageId: ami-01d69e138e815563d
+      InstanceType: t4g.micro
+      AvailabilityZone: !Sub ${AWS::Region}a
+      IamInstanceProfile: !Ref InstanceProfile
+      SecurityGroupIds:
+        - !GetAtt WebTrafficSecurityGroup.GroupId
+      CreditSpecification:
+        CPUCredits: standard
+      MetadataOptions:
+        HttpEndpoint: enabled
+        HttpTokens: required
+        HttpPutResponseHopLimit: 1
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeType: gp3
+            VolumeSize: 16
+            Encrypted: true
+            DeleteOnTermination: true
+      PropagateTagsToVolumeOnCreation: true
+      Tags:
+        - Key: project
+          Value: tacita
+        - Key: Name
+          Value: tacita
+      UserData:
+        Fn::Base64: !Join
+          - ""
+          - - !Sub |
+              #!/bin/bash
+              readonly stack_name='${AWS::StackName}'
+              readonly region='${AWS::Region}'
+            - |
+              set -euo pipefail
+
+              readonly compose_version=v5.8.1
+              readonly compose_sha256=e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce
+              readonly compose_plugin=/usr/local/lib/docker/cli-plugins/docker-compose
+              readonly compose_download=/root/docker-compose
+              readonly swap_file=/swapfile
+              readonly swap_megabytes=1024
+              readonly attempt_limit=5
+
+              report_result() {
+                local status=$?
+                /opt/aws/bin/cfn-signal --exit-code "$status" --reason "first boot ended with status $status" \
+                  --stack "$stack_name" --resource Instance --region "$region"
+              }
+              trap report_result EXIT
+
+              retry() {
+                local attempt
+                for ((attempt = 1; attempt <= attempt_limit; attempt += 1)); do
+                  if "$@"; then
+                    return 0
+                  fi
+                  sleep $((attempt * 5))
+                done
+                return 1
+              }
+
+              dd if=/dev/zero of="$swap_file" bs=1M count="$swap_megabytes" status=none
+              chmod 0600 "$swap_file"
+              mkswap "$swap_file"
+              echo "$swap_file none swap sw 0 0" >>/etc/fstab
+              swapon "$swap_file"
+
+              retry dnf install -y amazon-ssm-agent aws-cfn-bootstrap awscli-2 docker jq util-linux-core
+              retry curl --fail --silent --show-error --location --max-time 180 --output "$compose_download" \
+                "https://github.com/docker/compose/releases/download/$compose_version/docker-compose-linux-aarch64"
+              echo "$compose_sha256  $compose_download" | sha256sum --check
+              install -D -m 0755 "$compose_download" "$compose_plugin"
+              rm "$compose_download"
+
+              install -d -m 0700 /opt/tacita
+              systemctl enable --now amazon-ssm-agent
+              systemctl enable --now docker
+              docker compose version
+
+  PublicAddress:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      Tags:
+        - Key: project
+          Value: tacita
+
+  PublicAddressAssociation:
+    Type: AWS::EC2::EIPAssociation
+    Properties:
+      AllocationId: !GetAtt PublicAddress.AllocationId
+      InstanceId: !Ref Instance
+
+  DeployDocument:
+    Type: AWS::SSM::Document
+    Properties:
+      Name: Tacita-Deploy
+      DocumentType: Command
+      DocumentFormat: YAML
+      TargetType: /AWS::EC2::Instance
+      UpdateMethod: NewVersion
+      Content:
+        schemaVersion: "2.2"
+        description: Deploy one Tacita commit
+        parameters:
+          Tag:
+            type: String
+            description: Full 40-character git commit hash
+            allowedPattern: ^[0-9a-f]{40}$
+        mainSteps:
+          - action: aws:runShellScript
+            name: deploy
+            precondition:
+              StringEquals:
+                - platformType
+                - Linux
+            inputs:
+              timeoutSeconds: "1400"
+              runCommand:
+                - "#!/bin/bash"
+                - !Sub readonly region='${AWS::Region}'
+                - !Sub readonly registry='${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}'
+                - !Sub readonly site_address='${SiteAddress}'
+                - readonly tag='{{ Tag }}'
+                - |
+                  set -euo pipefail
+                  umask 077
+
+                  readonly directory=/opt/tacita
+                  readonly lock_seconds=300
+                  readonly healthy_seconds=600
+                  readonly log_lines=20
+                  readonly log_columns=240
+                  readonly services_repository="$registry/tacita-services"
+                  readonly web_repository="$registry/tacita-web"
+                  readonly services_image="$services_repository:$tag"
+                  readonly web_image="$web_repository:$tag"
+
+                  hide_private_values() {
+                    sed -u -E \
+                      -e 's/S[A-Z2-7]{55}/[secret]/g' \
+                      -e 's/\b[0-9]{12}\b/[account]/g' \
+                      -e 's/([0-9]{1,3}\.){3}[0-9]{1,3}/[address]/g'
+                  }
+
+                  fail() {
+                    echo "deploy failed: $1"
+                    exit 1
+                  }
+
+                  recorded_tag() {
+                    local value=""
+                    if [ -s "$1" ]; then
+                      value="$(<"$1")"
+                    fi
+                    if [[ "$value" =~ ^[0-9a-f]{40}$ ]]; then
+                      echo "$value"
+                    fi
+                  }
+
+                  record_tag() {
+                    echo "$2" >"$1.new"
+                    mv "$1.new" "$1"
+                  }
+
+                  remove_images_except() {
+                    local repository image_tag
+                    for repository in "$services_repository" "$web_repository"; do
+                      while read -r image_tag; do
+                        if [[ " $* " != *" $image_tag "* ]]; then
+                          docker image rm "$repository:$image_tag" >/dev/null 2>&1 || echo "kept $image_tag, it is in use"
+                        fi
+                      done < <(docker image ls --format json "$repository" | jq -r 'select(.Tag != "<none>") | .Tag')
+                    done
+                    docker image prune --force >/dev/null
+                  }
+
+                  pull_missing_images() {
+                    local image missing=()
+                    for image in "$services_image" "$web_image"; do
+                      if ! docker image inspect "$image" >/dev/null 2>&1; then
+                        missing+=("$image")
+                      fi
+                    done
+                    if [ "${#missing[@]}" -eq 0 ]; then
+                      return 0
+                    fi
+                    aws ecr get-login-password --region "$region" |
+                      docker login --username AWS --password-stdin "$registry" >/dev/null ||
+                      fail "cannot log in to the image registry"
+                    for image in "${missing[@]}"; do
+                      docker pull --quiet "$image" >/dev/null || fail "cannot pull ${image##*/}"
+                    done
+                  }
+
+                  show_unhealthy_services() {
+                    local service
+                    docker compose ps --all --format json |
+                      jq -r '"\(.Service): \(.State) \(.Health) exit code \(.ExitCode)"' || true
+                    while read -r service; do
+                      echo "last log lines of $service"
+                      docker compose logs --no-color --no-log-prefix --tail "$log_lines" "$service" 2>&1 |
+                        cut -c "1-$log_columns" || true
+                    done < <(docker compose ps --all --format json |
+                      jq -r 'select(.State != "running" or (.Health != "" and .Health != "healthy")) | .Service' | sort -u)
+                  }
+
+                  deploy() {
+                    [[ "$tag" =~ ^[0-9a-f]{40}$ ]] || fail "the tag is not a full commit hash"
+                    cd "$directory" || fail "the server is not set up"
+
+                    exec 9>deploy.lock
+                    flock --wait "$lock_seconds" 9 || fail "another deploy is still running"
+
+                    DOCKER_CONFIG="$(mktemp -d)"
+                    export DOCKER_CONFIG
+                    trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+
+                    local deployed_tag previous_tag
+                    deployed_tag="$(recorded_tag deployed-tag)"
+                    previous_tag="$(recorded_tag previous-tag)"
+
+                    echo "deploying $tag, last good version ${deployed_tag:-none}"
+                    remove_images_except "$tag" "$deployed_tag" "$previous_tag"
+                    pull_missing_images
+
+                    docker run --rm --network none --entrypoint cat "$services_image" /app/deploy/compose.yml >compose.yml.new ||
+                      fail "the services image has no compose file"
+                    printf 'REGISTRY=%s\nTAG=%s\nSITE_ADDRESS=%s\n' "$registry" "$tag" "$site_address" >.env.new
+                    docker compose --file compose.yml.new --env-file .env.new config --quiet ||
+                      fail "the compose file is not valid"
+                    mv compose.yml.new compose.yml
+                    mv .env.new .env
+
+                    if ! docker compose --progress quiet up --detach --remove-orphans --wait --wait-timeout "$healthy_seconds"; then
+                      show_unhealthy_services
+                      fail "$tag did not become healthy, the last good version is ${deployed_tag:-none}"
+                    fi
+
+                    if [ "$tag" != "$deployed_tag" ]; then
+                      if [ -n "$deployed_tag" ]; then
+                        record_tag previous-tag "$deployed_tag"
+                        previous_tag="$deployed_tag"
+                      fi
+                      record_tag deployed-tag "$tag"
+                    fi
+                    remove_images_except "$tag" "$previous_tag"
+                    echo "deployed $tag, previous version ${previous_tag:-none}"
+                  }
+
+                  deploy 2>&1 | hide_private_values
+      Tags:
+        - Key: project
+          Value: tacita
+
+  GitHubIdentityProvider:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList:
+        - sts.amazonaws.com
+      Tags:
+        - Key: project
+          Value: tacita
+
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !GetAtt GitHubIdentityProvider.Arn
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub
+                  - repo:${Owner}@${GitHubOwnerId}/${Name}@${GitHubRepositoryId}:ref:refs/heads/master
+                  - Owner: !Select [0, !Split ["/", !Ref GitHubRepository]]
+                    Name: !Select [1, !Split ["/", !Ref GitHubRepository]]
+      Policies:
+        - PolicyName: deploy-tacita
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: LogInToRegistry
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              - Sid: PushTacitaImages
+                Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:CompleteLayerUpload
+                  - ecr:DescribeImages
+                  - ecr:InitiateLayerUpload
+                  - ecr:PutImage
+                  - ecr:UploadLayerPart
+                Resource:
+                  - !GetAtt ServicesRepository.Arn
+                  - !GetAtt WebRepository.Arn
+              - Sid: RunTacitaDeploy
+                Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:document/${DeployDocument}
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Instance}
+              - Sid: ReadCommandResult
+                Effect: Allow
+                Action: ssm:GetCommandInvocation
+                Resource: "*"
+      Tags:
+        - Key: project
+          Value: tacita
+
+  MonthlyBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: !Sub ${AWS::StackName}-monthly
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: 15
+          Unit: USD
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 80
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref BudgetEmail
+        - Notification:
+            NotificationType: FORECASTED
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref BudgetEmail
+      ResourceTags:
+        - Key: project
+          Value: tacita
+
+Outputs:
+  DeployRoleArn:
+    Value: !GetAtt DeployRole.Arn
+  InstanceId:
+    Value: !Ref Instance
+  PublicIp:
+    Value: !Ref PublicAddress
+  ServicesRepositoryUri:
+    Value: !GetAtt ServicesRepository.RepositoryUri
+  WebRepositoryUri:
+    Value: !GetAtt WebRepository.RepositoryUri
