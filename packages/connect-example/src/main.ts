@@ -9,9 +9,25 @@ const RECONNECT_HINT = "If you closed the Tacita window, press Connect wallet ag
 const walletUrl = new URL(import.meta.env.VITE_WALLET_URL ?? LOCAL_WALLET_URL);
 if (walletUrl.origin === location.origin) throw new Error("the example must not share the wallet's origin");
 
+async function walletConnectModules() {
+  const projectId = import.meta.env.VITE_WALLETCONNECT_ID;
+  if (!projectId) return [];
+  element("connect", HTMLButtonElement).disabled = true;
+  const { WalletConnectModule, WalletConnectTargetChain } = await import(
+    "@creit-tech/stellar-wallets-kit/modules/wallet-connect"
+  );
+  const metadata = {
+    name: "Tacita connect example",
+    description: "A testnet app that asks a wallet for signatures",
+    url: location.origin,
+    icons: [],
+  };
+  return [new WalletConnectModule({ projectId, metadata, allowedChains: [WalletConnectTargetChain.TESTNET] })];
+}
+
 StellarWalletsKit.init({
   network: Networks.TESTNET,
-  modules: [new VarialModule(), new TacitaModule({ walletUrl: walletUrl.href })],
+  modules: [new VarialModule(), new TacitaModule({ walletUrl: walletUrl.href }), ...(await walletConnectModules())],
 });
 
 function element<T extends HTMLElement>(id: string, type: new () => T): T {
