@@ -1,6 +1,6 @@
 # Hosting
 
-How the Stellar testnet demo is hosted at `https://tacita.joydeeeep.com`. This describes the setup. The site is not deployed yet.
+How the Stellar testnet demo is hosted at `https://tacita.joydeeeep.com`. It went live on 29 December 2026.
 
 ## What runs where
 

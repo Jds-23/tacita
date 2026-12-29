@@ -2,6 +2,8 @@
 
 **Private token swaps on Stellar testnet.** You trade on a public exchange, and the public record does not say who traded.
 
+**Try it: [tacita.joydeeeep.com](https://tacita.joydeeeep.com).** Create a wallet, press **Get 100 test XLM** and swap. You need no extension, account or money.
+
 > **Unaudited testnet prototype. Do not use it with real funds.** A swap hides who traded. It does not hide the assets, the amounts or the time.
 
 - **The problem.** On a public ledger, one trade from your account shows everyone your balance, your history and your next move.
@@ -131,7 +133,7 @@ Most of each fee is storage rent, which changes with network conditions. The fir
 | Pool, verifier and adapter contracts | Working on testnet with real proofs |
 | Prover, native and browser | Working. The browser check makes proofs in Chrome and the compiled verifier accepts them in a local contract host |
 | Command-line wallet | Working. It has swapped on testnet through the relayer |
-| Relayer, indexer and faucet | Working on testnet, run locally by `scripts/demo` |
+| Relayer, indexer and faucet | Working on testnet, [hosted on one server](docs/hosting.md) and run locally by `scripts/demo` |
 | Web app | Working on testnet: faucet, swap, private transfer and withdrawal |
 
 **Test stand-in.** `contracts/stub-verifier` accepts fake proofs and exists only for local checks. The deployment script refuses to deploy it.
@@ -144,7 +146,7 @@ You need a recent stable Rust, [Stellar CLI](https://developers.stellar.org/docs
 rustup target add wasm32v1-none wasm32-unknown-unknown
 ```
 
-### Start the demo
+### Start the demo on your computer
 
 ```sh
 scripts/demo
