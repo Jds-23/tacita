@@ -11,6 +11,7 @@ const LOCAL_RELAYER = "http://127.0.0.1:8702";
 const LOCAL_INDEXER = "http://127.0.0.1:8701";
 const LOCAL_FAUCET = "http://127.0.0.1:8703";
 const FIXTURE_MODE = "fixture";
+const PAGES = ["index.html", "connect.html"];
 const THEME_SCRIPT = `document.documentElement.dataset.theme=localStorage.getItem("theme")??(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")`;
 
 const repository = fileURLToPath(new URL("../..", import.meta.url));
@@ -64,6 +65,7 @@ export default defineConfig(({ command, mode }) => {
   if (isBuild && mode !== "production") throw new Error("only production mode can be built");
   return {
     base: "./",
+    input: PAGES,
     plugins: [react(), page(isBuild)],
     define: {
       __FIXTURE__: JSON.stringify(!isBuild && mode === FIXTURE_MODE),
