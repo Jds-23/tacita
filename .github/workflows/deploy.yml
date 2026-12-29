@@ -1,0 +1,231 @@
+name: deploy
+
+run-name: deploy ${{ inputs.commit || github.sha }}
+
+on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - "**/*.md"
+      - LICENSE
+      - spike-notes/**
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full 40-character commit hash to roll back to. Leave empty to deploy the latest master.
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    name: choose the commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      ready: ${{ steps.settings.outputs.ready }}
+      commit: ${{ steps.commit.outputs.commit }}
+    steps:
+      - name: Check the repository variables
+        id: settings
+        env:
+          HAS_AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN != '' }}
+          HAS_AWS_REGION: ${{ vars.AWS_REGION != '' }}
+          HAS_AWS_INSTANCE_ID: ${{ vars.AWS_INSTANCE_ID != '' }}
+          HAS_SITE_HOST: ${{ vars.SITE_HOST != '' }}
+        run: |
+          missing=""
+          for name in AWS_ROLE_ARN AWS_REGION AWS_INSTANCE_ID SITE_HOST; do
+            present="HAS_$name"
+            [ "${!present}" = true ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            message="Deploy skipped, these repository variables are not set:$missing"
+            echo "::notice title=Deploy skipped::$message"
+            echo "$message" >>"$GITHUB_STEP_SUMMARY"
+            echo "ready=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Check out the master history
+        if: steps.settings.outputs.ready == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/heads/master
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the commit
+        id: commit
+        if: steps.settings.outputs.ready == 'true'
+        env:
+          REQUESTED_COMMIT: ${{ inputs.commit }}
+        run: |
+          refuse() { echo "::error title=Deploy refused::$1"; exit 1; }
+          [ "$GITHUB_REF" = refs/heads/master ] || refuse "Run this workflow from the master branch."
+          commit="${REQUESTED_COMMIT:-$GITHUB_SHA}"
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || refuse "The commit must be a full hash of 40 lowercase hexadecimal characters."
+          git cat-file -e "$commit^{commit}" 2>/dev/null || refuse "Commit $commit is not in the history of master."
+          git merge-base --is-ancestor "$commit" HEAD || refuse "Commit $commit is not in the history of master."
+          for path in Dockerfile deploy/compose.yml deploy/smoke; do
+            git cat-file -e "$commit:$path" 2>/dev/null || refuse "Commit $commit has no $path, so it is older than the hosted setup and cannot be deployed."
+          done
+          echo "commit=$commit" >>"$GITHUB_OUTPUT"
+          echo "Deploying $commit" >>"$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: build ${{ matrix.target }}
+    needs: plan
+    if: needs.plan.outputs.ready == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [services, web]
+    steps:
+      - name: Get AWS credentials
+        id: aws
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Look for the image and sign in to ECR
+        id: image
+        env:
+          ACCOUNT_ID: ${{ steps.aws.outputs.aws-account-id }}
+          COMMIT: ${{ needs.plan.outputs.commit }}
+          REPOSITORY: tacita-${{ matrix.target }}
+        run: |
+          registry="$ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
+          echo "name=$registry/$REPOSITORY:$COMMIT" >>"$GITHUB_OUTPUT"
+          if problem="$(aws ecr describe-images --repository-name "$REPOSITORY" --image-ids "imageTag=$COMMIT" 2>&1 >/dev/null)"; then
+            echo "$REPOSITORY already has $COMMIT, nothing to build"
+            echo "missing=false" >>"$GITHUB_OUTPUT"
+          elif [[ "$problem" == *ImageNotFoundException* ]]; then
+            echo "$REPOSITORY does not have $COMMIT yet, building it"
+            echo "missing=true" >>"$GITHUB_OUTPUT"
+            aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+          else
+            echo "$problem" >&2
+            exit 1
+          fi
+
+      - name: Check out the commit
+        if: steps.image.outputs.missing == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+
+      - name: Set up Buildx
+        if: steps.image.outputs.missing == 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+
+      - name: Build and push the image
+        if: steps.image.outputs.missing == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          platforms: linux/arm64
+          build-args: ${{ matrix.target == 'web' && format('SITE_URL=https://{0}', vars.SITE_HOST) || '' }}
+          tags: ${{ steps.image.outputs.name }}
+          push: true
+          provenance: false
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,scope=${{ matrix.target }},mode=max,ignore-error=true
+
+  deploy:
+    name: deploy to the server
+    needs: [plan, build]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    permissions:
+      id-token: write
+    steps:
+      - name: Get AWS credentials
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Run Tacita-Deploy
+        env:
+          COMMIT: ${{ needs.plan.outputs.commit }}
+          INSTANCE_ID: ${{ vars.AWS_INSTANCE_ID }}
+        run: |
+          deadline=$((SECONDS + 1500))
+          command_id="$(aws ssm send-command --document-name Tacita-Deploy --instance-ids "$INSTANCE_ID" --parameters "Tag=$COMMIT" --timeout-seconds 120 --query Command.CommandId --output text)"
+          echo "Sent command $command_id"
+          failed_reads=0
+          while true; do
+            sleep 5
+            if invocation="$(aws ssm get-command-invocation --command-id "$command_id" --instance-id "$INSTANCE_ID" --output json)"; then
+              failed_reads=0
+              status="$(jq -r .Status <<<"$invocation")"
+              case "$status" in
+                Pending | InProgress | Delayed | Cancelling) ;;
+                *) break ;;
+              esac
+            else
+              failed_reads=$((failed_reads + 1))
+              if [ "$failed_reads" -ge 12 ]; then
+                echo "::error title=Deploy result unknown::Cannot read the result of command $command_id."
+                exit 1
+              fi
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error title=Deploy result unknown::Command $command_id did not finish in 25 minutes and may still be running."
+              exit 1
+            fi
+          done
+          echo "::group::Server output"
+          jq -r .StandardOutputContent <<<"$invocation"
+          echo "::endgroup::"
+          echo "::group::Server errors"
+          jq -r .StandardErrorContent <<<"$invocation"
+          echo "::endgroup::"
+          if [ "$status" != Success ]; then
+            details="$(jq -r '"\(.StatusDetails), exit code \(.ResponseCode)"' <<<"$invocation")"
+            echo "::error title=Deploy failed::Command $command_id ended with: $details"
+            exit 1
+          fi
+          echo "Command $command_id succeeded"
+
+  smoke:
+    name: smoke test
+    needs: [plan, deploy]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+
+      - name: Test the public site
+        env:
+          SITE_HOST: ${{ vars.SITE_HOST }}
+        run: deploy/smoke "https://$SITE_HOST"
