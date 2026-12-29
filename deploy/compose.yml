@@ -1,0 +1,136 @@
+name: tacita
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 5m
+    max-file: "3"
+
+x-container: &container
+  restart: unless-stopped
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  logging: *logging
+  pids_limit: 128
+
+x-service: &service
+  <<: *container
+  image: ${REGISTRY:?}/tacita-services:${TAG:?}
+  working_dir: /app
+
+services:
+  indexer:
+    <<: *service
+    command:
+      - bash
+      - -c
+      - |
+        set -euo pipefail
+        pool="$$(jq -er .pool "$$TACITA_DEPLOYMENT")"
+        TACITA_INDEXER_DATABASE="/data/indexer-$$pool.sqlite" exec /usr/local/bin/indexer
+    environment:
+      TACITA_DEPLOYMENT: /app/deployments/testnet.json
+      TACITA_INDEXER_LISTEN: 0.0.0.0:8701
+    volumes:
+      - indexer-data:/data
+    mem_limit: 192m
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "5", "-o", "/dev/null", "http://127.0.0.1:8701/v1/status"]
+      interval: 10s
+      timeout: 8s
+      retries: 6
+      start_period: 180s
+
+  relayer:
+    <<: *service
+    command: ["bash", "/app/deploy/start-relayer"]
+    environment:
+      TACITA_DEPLOYMENT: /app/deployments/testnet.json
+      TACITA_RELAYER_LISTEN: 0.0.0.0:8702
+      TACITA_RELAYER_POLICY: /app/deploy/relayer-policy.json
+      TACITA_RELAYER_SECRET_FILE: /data/relayer.secret
+    volumes:
+      - relayer-data:/data
+    mem_limit: 192m
+    stop_grace_period: 100s
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -fsS
+        - --max-time
+        - "5"
+        - -o
+        - /dev/null
+        - -H
+        - "content-type: application/json"
+        - -d
+        - '{"operation":"transfer"}'
+        - http://127.0.0.1:8702/v1/quote
+      interval: 15s
+      timeout: 8s
+      retries: 6
+      start_period: 300s
+
+  faucet:
+    <<: *service
+    command:
+      - bash
+      - -c
+      - |
+        set -euo pipefail
+        pool="$$(jq -er .pool "$$TACITA_DEPLOYMENT")"
+        TACITA_FAUCET_JOURNAL="/data/deposits-$$pool.sqlite" exec /usr/local/bin/faucet
+    environment:
+      TACITA_DEPLOYMENT: /app/deployments/testnet.json
+      TACITA_FAUCET_LISTEN: 0.0.0.0:8703
+      TACITA_FAUCET_POLICY: /app/deploy/faucet-policy.json
+      TACITA_FAUCET_SECRET_FILE: /data/faucet.secret
+    volumes:
+      - faucet-data:/data
+    mem_limit: 128m
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "5", "-o", "/dev/null", "http://127.0.0.1:8703/v1/faucet"]
+      interval: 15s
+      timeout: 8s
+      retries: 6
+      start_period: 300s
+
+  web:
+    <<: *container
+    image: ${REGISTRY:?}/tacita-web:${TAG:?}
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?}
+      HTTP_PORT: ${HTTP_PORT:-80}
+      HTTPS_PORT: ${HTTPS_PORT:-443}
+    ports:
+      - "${HTTP_PORT:-80}:${HTTP_PORT:-80}"
+      - "${HTTPS_PORT:-443}:${HTTPS_PORT:-443}"
+    cap_add:
+      - NET_BIND_SERVICE
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+    mem_limit: 192m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "5", "-O", "/dev/null", "http://127.0.0.1:2021/"]
+      interval: 10s
+      timeout: 8s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  indexer-data:
+  relayer-data:
+  faucet-data:
+  caddy-data:
+  caddy-config:

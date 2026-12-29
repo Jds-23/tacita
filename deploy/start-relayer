@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+deployment="${TACITA_DEPLOYMENT:-/app/deployments/testnet.json}"
+secret_file="${TACITA_RELAYER_SECRET_FILE:-/data/relayer.secret}"
+address_file="$secret_file.address"
+funded_file="$secret_file.funded"
+relayer="${TACITA_RELAYER_BINARY:-/usr/local/bin/relayer}"
+friendbot="${TACITA_FRIENDBOT_URL:-https://friendbot.stellar.org}"
+horizon="${TACITA_HORIZON_URL:-https://horizon-testnet.stellar.org}"
+funding_attempts="${TACITA_FUNDING_ATTEMPTS:-10}"
+retry_seconds="${TACITA_FUNDING_RETRY_SECONDS:-3}"
+
+say() { echo "start-relayer: $*"; }
+fail() { echo "start-relayer: $*" >&2; exit 1; }
+
+pool="$(jq -er .pool "$deployment")" || fail "no pool address in $deployment"
+export TACITA_DEPLOYMENT="$deployment"
+export TACITA_RELAYER_SECRET_FILE="$secret_file"
+export TACITA_RELAYER_JOURNAL="${TACITA_RELAYER_JOURNAL:-/data/submissions-$pool.sqlite}"
+export TACITA_RELAYER_SPONSOR_FILE="${TACITA_RELAYER_SPONSOR_FILE:-/data/sponsor.json}"
+
+account_status() {
+  curl --silent --max-time 10 --output /dev/null --write-out '%{http_code}' "$horizon/accounts/$1" || true
+}
+
+was_funded() {
+  [ -e "$funded_file" ] && [ "$(cat "$funded_file")" = "$1" ]
+}
+
+fund() {
+  local address="$1" attempt status
+  for ((attempt = 1; attempt <= funding_attempts; attempt += 1)); do
+    status="$(account_status "$address")"
+    if [ "$status" = 200 ]; then
+      echo "$address" >"$funded_file"
+      return 0
+    fi
+    if [ "$status" != 404 ] && was_funded "$address"; then
+      say "horizon does not answer, the account was funded before"
+      return 0
+    fi
+    say "asking friendbot for test XLM for $address, attempt $attempt of $funding_attempts"
+    curl --silent --max-time 30 --output /dev/null "$friendbot/?addr=$address" || true
+    sleep "$retry_seconds"
+  done
+  fail "friendbot did not fund $address"
+}
+
+if [ -z "${TACITA_RELAYER_SECRET:-}" ]; then
+  if [ ! -e "$secret_file" ]; then
+    new_secret_file="$secret_file.new.$$.$RANDOM"
+    "$relayer" create-secret "$new_secret_file" >"$address_file" || fail "cannot create the relayer secret"
+    mv "$new_secret_file" "$secret_file"
+    say "created the testnet relayer account $(cat "$address_file")"
+  fi
+  [ -s "$address_file" ] || fail "$address_file is missing, so the account of $secret_file is unknown"
+  fund "$(cat "$address_file")"
+fi
+
+exec "$relayer"

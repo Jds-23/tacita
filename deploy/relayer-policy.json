@@ -1,0 +1,29 @@
+{
+  "channels": 4,
+  "channel_minimum_stroops": 50000000,
+  "channel_target_stroops": 200000000,
+  "inclusion_fee_stroops": 10000,
+  "maximum_cost_stroops": {
+    "transfer": 10000000,
+    "withdraw": 10000000,
+    "swap": 10000000
+  },
+  "fee_stroops": {
+    "withdraw": 1600000,
+    "swap": 2300000
+  },
+  "sponsored_stroops_per_day": 1000000000,
+  "stroops_per_whole_asset": {
+    "1": 10000000,
+    "2": 25000000
+  },
+  "quote_ledgers": 120,
+  "quotes_per_minute": {
+    "client": 300,
+    "total": 300
+  },
+  "submissions_per_minute": {
+    "client": 60,
+    "total": 60
+  }
+}

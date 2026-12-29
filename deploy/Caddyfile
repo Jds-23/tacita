@@ -1,0 +1,114 @@
+{
+	admin off
+	persist_config off
+	http_port {$HTTP_PORT:80}
+	https_port {$HTTPS_PORT:443}
+	grace_period 5s
+	servers {
+		protocols h1 h2
+		timeouts {
+			read_header 10s
+			read_body 30s
+			idle 2m
+		}
+	}
+	log default {
+		exclude http.stdlib
+		format filter {
+			wrap json
+			fields {
+				request delete
+				remote delete
+			}
+		}
+	}
+}
+
+(json_error) {
+	header Content-Type application/json
+	respond `{"error":"{args[0]}"}` {args[1]}
+}
+
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		Content-Security-Policy "frame-ancestors 'none'"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		Cross-Origin-Opener-Policy same-origin-allow-popups
+		Permissions-Policy "camera=(), geolocation=(), microphone=(), payment=()"
+		-Server
+		-Via
+	}
+}
+
+(service) {
+	reverse_proxy {args[0]} {
+		header_up -X-Forwarded-For
+		header_down -Via
+		transport http {
+			dial_timeout 5s
+			response_header_timeout 75s
+		}
+	}
+}
+
+http://:2021 {
+	bind 127.0.0.1
+	root * /srv/app
+	file_server
+}
+
+{$SITE_ADDRESS:http://localhost:18080} {
+	import security_headers
+	request_body {
+		max_size 384KiB
+	}
+	encode zstd gzip
+
+	@indexer path /v1/status /v1/leaves /v1/events
+	handle @indexer {
+		import service indexer:8701
+	}
+	@relayer path /v1/quote /v1/submit
+	handle @relayer {
+		import service relayer:8702
+	}
+	@faucet path /v1/faucet
+	handle @faucet {
+		import service faucet:8703
+	}
+	@unknown_api path /v1 /v1/*
+	handle @unknown_api {
+		import json_error malformed_request 404
+	}
+	handle {
+		root * /srv/app
+		header Cache-Control no-cache
+		@asset {
+			path /assets/*
+			file
+		}
+		header @asset Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	handle_errors {
+		import security_headers
+		@too_large {
+			path /v1/*
+			expression {err.status_code} == 413
+		}
+		handle @too_large {
+			import json_error malformed_request 413
+		}
+		handle /v1/* {
+			import json_error unavailable {err.status_code}
+		}
+		handle {
+			header Cache-Control no-cache
+			respond "{err.status_code} {err.status_text}" {err.status_code}
+		}
+	}
+}
