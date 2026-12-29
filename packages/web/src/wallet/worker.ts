@@ -1,4 +1,4 @@
-import { assets, contracts, network, poolConfig } from "../config";
+import { assets, contracts, poolConfig } from "../config";
 import init, {
   Accounts,
   type Batch,
@@ -11,16 +11,14 @@ import init, {
   addressId,
   generateSeed,
 } from "../wasm/client_wasm.js";
-import { AccountBook } from "./accounts";
+import { ACCOUNTS_RECORD, AccountBook } from "./accounts";
 import type { FaucetRequest, ProvingStage, PublicEvent, Snapshot, SpendRequest, WalletApi, WorkerRequest, WorkerResponse } from "./protocol";
 import { eraseRecords, readRecord, writeRecord } from "./storage";
-import { type Sealed, type Vault, createVault, openVault, seal, unseal } from "./vault";
+import { type Sealed, VAULT_RECORD, type Vault, createVault, openVault, seal, unseal } from "./vault";
 
-const VAULT_RECORD = "vault";
 const CHAIN_RECORD = `chain/${contracts.pool}`;
 const PENDING_RECORD = `pending/${contracts.pool}`;
 const FAUCET_RECORD = `faucet/${contracts.pool}`;
-const ACCOUNTS_RECORD = `accounts/${network.id}`;
 const LOCK_NAME = "open-wallet";
 
 interface WorkerScope {

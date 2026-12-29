@@ -1,3 +1,4 @@
+export const VAULT_RECORD = "vault";
 const KDF_ITERATIONS = 600_000;
 const SALT_BYTES = 16;
 const NONCE_BYTES = 12;

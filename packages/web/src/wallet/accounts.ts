@@ -1,9 +1,16 @@
-import { Keypair, TransactionBuilder } from "@stellar/stellar-sdk";
+import { Keypair, TransactionBuilder, hash, type xdr } from "@stellar/stellar-sdk";
 import { network } from "../config";
 import type { Accounts } from "../wasm/client_wasm.js";
 import type { DisposableAccount } from "./protocol";
 
+export const ACCOUNTS_RECORD = `accounts/${network.id}`;
 const UNUSED_LIMIT = 20;
+const SIGNATURE_BYTES = 64;
+
+export type AuthorizationPreimage = Extract<
+  xdr.HashIdPreimage,
+  { readonly type: "envelopeTypeSorobanAuthorization" | "envelopeTypeSorobanAuthorizationWithAddress" }
+>;
 
 export class AccountBook {
   readonly #root: Accounts;
@@ -39,8 +46,16 @@ export class AccountBook {
 
   sign(address: string, envelope: string): string {
     const transaction = TransactionBuilder.fromXDR(envelope, network.passphrase);
-    transaction.sign(this.#keypair(this.#indexOf(address)));
+    const keypair = this.#keypair(this.#indexOf(address));
+    const digest = transaction.hash();
+    const isSigned = transaction.signatures.some(({ signature }) => signature.value.length === SIGNATURE_BYTES && keypair.verify(digest, signature.value));
+    if (!isSigned) transaction.sign(keypair);
     return transaction.toXDR();
+  }
+
+  signAuthorization(address: string, preimage: AuthorizationPreimage): string {
+    const signature = this.#keypair(this.#indexOf(address)).sign(hash(preimage.toXdr()));
+    return btoa(String.fromCharCode(...signature));
   }
 
   secret(address: string): string {
