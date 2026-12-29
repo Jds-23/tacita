@@ -213,9 +213,9 @@ impl Rpc {
         self.servers.highest_ledger()
     }
 
-    pub fn distrust(&self) {
+    pub fn reject(&self, error: &impl fmt::Display) {
         if let Some(position) = self.pinned {
-            self.servers.distrust(position);
+            self.servers.reject(position, error);
         }
     }
 
@@ -258,8 +258,8 @@ impl Rpc {
         let decoded = serde_json::from_value(answer)
             .map_err(|_| RpcError::Malformed)
             .and_then(decode);
-        if decoded.is_err() {
-            self.servers.distrust(position);
+        if let Err(error) = &decoded {
+            self.servers.reject(position, error);
         }
         decoded
     }

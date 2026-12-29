@@ -260,7 +260,7 @@ pub async fn check_indexer(site: &mut Site) {
     };
     let watched = watch_status(&service, RETURN_LIMIT / 2);
     tokio::join!(switched, watched);
-    assert!(!service.log().contains("root differs"));
+    assert!(!service.log().contains("indexer root differs"));
 
     set_all(&fronts, Fault::Unreachable);
     wait_log(&service, "RPC is unreachable").await;

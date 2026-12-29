@@ -111,7 +111,7 @@ async fn simulate_on_one_server(
         let server = rpc.pin().await?;
         match tokio::try_join!(server.simulate(transaction), read_tree(&server, pool)) {
             Err(error) if error.is_server_fault() => {
-                server.distrust();
+                server.reject(&error);
                 failure = error;
             }
             answer => return answer,

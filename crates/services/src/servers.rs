@@ -1,3 +1,4 @@
+use core::fmt;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use core::time::Duration;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -128,15 +129,17 @@ impl Server {
         self.with(|condition| condition.is_usable && condition.checked.is_some_and(|at| at.elapsed() < CHECK_PERIOD))
     }
 
-    fn fail(&self) {
+    fn fail(&self) -> bool {
         self.with(|condition| {
             let now = Instant::now();
-            if condition.is_usable || now >= condition.rests_until {
+            let is_new = condition.is_usable || now >= condition.rests_until;
+            if is_new {
                 condition.is_usable = false;
                 condition.rests_until = now + condition.rest;
                 condition.rest = (condition.rest * 2).min(LONGEST_REST);
             }
-        });
+            is_new
+        })
     }
 
     fn pass(&self) {
@@ -285,7 +288,7 @@ impl Servers {
         let result = self.examine(position).await;
         match &result {
             Ok(()) => server.pass(),
-            Err(_) => server.fail(),
+            Err(error) => self.reject(position, error),
         }
         *last_check = Some(Check {
             started,
@@ -347,8 +350,15 @@ impl Servers {
         reachable
     }
 
-    pub fn distrust(&self, position: usize) {
-        self.servers[position].fail();
+    pub fn reject(&self, position: usize, error: &impl fmt::Display) {
+        if self.servers[position].fail() {
+            crate::log!(
+                self.service,
+                "RPC server {} of {} failed: {error}",
+                position + 1,
+                self.count()
+            );
+        }
     }
 
     fn use_server(&self, position: usize) -> usize {
@@ -362,7 +372,7 @@ impl Servers {
         let server = &self.servers[position];
         let answer = self.post(server, REQUEST_TIMEOUT, method, params).await;
         match &answer {
-            Err(error) if error.is_server_fault() => server.fail(),
+            Err(error) if error.is_server_fault() => self.reject(position, error),
             _ => server.succeed(),
         }
         answer

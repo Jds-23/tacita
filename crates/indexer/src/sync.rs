@@ -189,7 +189,7 @@ impl Indexer {
             };
             match self.advance_on_server().await {
                 Err(error) if error.blames_server() => {
-                    self.source.rpc.distrust();
+                    self.source.rpc.reject(&error);
                     failure = match (failure, error) {
                         (Some(mismatch), SyncError::Rpc(_)) => Some(mismatch),
                         (_, error) => Some(error),
