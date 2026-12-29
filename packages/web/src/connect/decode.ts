@@ -1,10 +1,9 @@
-import { FeeBumpTransaction, TransactionBuilder, hash, inspectAuthEntry, scValToBigInt, xdr } from "@stellar/stellar-sdk";
+import { FeeBumpTransaction, StrKey, TransactionBuilder, hash, inspectAuthEntry, scValToBigInt, xdr } from "@stellar/stellar-sdk";
 import type { SignRequest } from "../../../connect/src/protocol";
 import { formatUnits } from "../amount";
 import { toHex } from "../chain/events";
 import { assets, network } from "../config";
 import type { AuthorizationPreimage } from "../wallet/accounts";
-import type { DisposableAccount } from "../wallet/protocol";
 import type { ContractCall, Detail, Review, Step } from "./api";
 import { InvalidRequest } from "./channel";
 import {
@@ -630,10 +629,10 @@ function decodeAuthorization(encoded: string, account: string): Decoded {
   return { kind: "authEntry", preimage, review: { address: account, details, steps: [step] } };
 }
 
-export function decodeRequest(request: SignRequest, accounts: readonly DisposableAccount[]): Decoded {
+export function decodeRequest(request: SignRequest): Decoded {
   const { kind, xdr: encoded, address, networkPassphrase } = request;
   if (networkPassphrase !== network.passphrase) throw new InvalidRequest("The request is for another network. This wallet only works on testnet.");
-  if (!accounts.some((account) => account.address === address)) throw new InvalidRequest("This account does not belong to this wallet.");
+  if (!StrKey.isValidEd25519PublicKey(address)) throw new InvalidRequest("The account address is not valid.");
   if (typeof encoded !== "string" || encoded.length === 0) throw new InvalidRequest("The request has nothing to sign.");
   if (encoded.length > MAXIMUM_XDR_LENGTH) throw new InvalidRequest("The request is too large.");
   try {

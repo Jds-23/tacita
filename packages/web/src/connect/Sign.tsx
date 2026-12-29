@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { SignRequest } from "../../../connect/src/protocol";
 import type { DisposableAccount } from "../wallet/protocol";
 import type { ContractCall, Detail, Review, Step } from "./api";
+import { Problem } from "../ui/common";
 import { Decision, Title, readable } from "./parts";
 import type { Signer } from "./signer";
 
@@ -119,7 +120,8 @@ export function Sign({ signer, request, accounts, connected, onSigned, onFailed,
         <span className="field-label">Signs with {account ? `account ${account.index + 1}` : "the account"}</span>
         <code>{readable(review.address)}</code>
       </div>
-      {review.address !== connected && (
+      {!account && <Problem>This account is not in this wallet, so you can only decline. The app is not told why.</Problem>}
+      {account && review.address !== connected && (
         <p className="connect-note" role="note">
           This window has not connected this account to this app since it was opened. Check that it is the account you use there.
         </p>
@@ -131,7 +133,7 @@ export function Sign({ signer, request, accounts, connected, onSigned, onFailed,
         ))}
       </ol>
       {warning && <p className="problem">{warning}</p>}
-      <Decision action={isSigning ? "Signing…" : "Approve"} isBlocked={isSigning} onAccept={approve} onDecline={onDecline} />
+      <Decision action={isSigning ? "Signing…" : "Approve"} isBlocked={isSigning || !account} onAccept={approve} onDecline={onDecline} />
     </section>
   );
 }

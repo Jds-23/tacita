@@ -47,10 +47,10 @@ const handlers: SignerApi = {
     return (await currentBook()).list();
   },
   accounts: async () => (await currentBook()).list(),
-  review: async (request) => decodeRequest(request, (await currentBook()).list()).review,
+  review: async (request) => decodeRequest(request).review,
   sign: async (request) => {
     const book = await currentBook();
-    const decoded = decodeRequest(request, book.list());
+    const decoded = decodeRequest(request);
     const { address } = decoded.review;
     return decoded.kind === "transaction" ? book.sign(address, decoded.envelope) : book.signAuthorization(address, decoded.preimage);
   },
