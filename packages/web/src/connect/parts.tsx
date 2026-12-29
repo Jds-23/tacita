@@ -1,0 +1,75 @@
+import { type ReactNode, useEffect, useRef, useState } from "react";
+
+const GUARD_MILLISECONDS = 700;
+const WALLET_PAGE = "./";
+const UNSEEN_CHARACTERS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+
+export const readable = (text: string): string => text.replace(UNSEEN_CHARACTERS, (character) => `\\u{${character.codePointAt(0)?.toString(16)}}`);
+
+export function Title({ children }: { children: ReactNode }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), []);
+  return (
+    <h1 ref={heading} tabIndex={-1}>
+      {children}
+    </h1>
+  );
+}
+
+export function WalletLink({ children }: { children: ReactNode }) {
+  return (
+    <a className="connect-wallet-link" href={WALLET_PAGE} target="_blank" rel="noreferrer noopener">
+      {children}
+      <span className="visually-hidden">, opens a new tab</span>
+    </a>
+  );
+}
+
+interface Guard {
+  readonly isReady: boolean;
+  readonly allows: () => boolean;
+}
+
+function useGuard(): Guard {
+  const [isReady, setIsReady] = useState(false);
+  const shownAt = useRef(performance.now());
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const restart = (): void => {
+      shownAt.current = performance.now();
+      setIsReady(false);
+      clearTimeout(timer);
+      timer = setTimeout(() => setIsReady(true), GUARD_MILLISECONDS);
+    };
+    restart();
+    window.addEventListener("focus", restart);
+    document.addEventListener("visibilitychange", restart);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("focus", restart);
+      document.removeEventListener("visibilitychange", restart);
+    };
+  }, []);
+  return { isReady, allows: () => performance.now() - shownAt.current >= GUARD_MILLISECONDS };
+}
+
+interface DecisionProps {
+  readonly action: string;
+  readonly isBlocked: boolean;
+  readonly onAccept: () => void;
+  readonly onDecline: () => void;
+}
+
+export function Decision({ action, isBlocked, onAccept, onDecline }: DecisionProps) {
+  const { isReady, allows } = useGuard();
+  return (
+    <div className="connect-decision">
+      <button type="button" className="secondary" onClick={onDecline}>
+        Decline
+      </button>
+      <button type="button" className="primary" disabled={!isReady || isBlocked} onClick={() => allows() && onAccept()}>
+        {action}
+      </button>
+    </div>
+  );
+}
