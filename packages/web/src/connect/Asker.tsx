@@ -31,7 +31,7 @@ export function Asker({ asker: { origin, name, trust }, open }: { asker: AskerFa
     return (
       <Panel trust={trust} label={CONFIRMED_LABELS[stage]}>
         {site}
-        {trust === "verified" && <p>WalletConnect confirmed this address.</p>}
+        {trust === "verified" && <p>WalletConnect saw this link come from this address. Continue only if you copied the link there yourself.</p>}
         {name !== undefined && (
           <p>
             The app calls itself <ClaimedName name={name} />

@@ -1,5 +1,6 @@
 import { walletConnectId, walletConnectRelay } from "../config";
 import { PRODUCT_NAME } from "../product";
+import { type Attestation, type PublicKey, readAttestation } from "./attestation";
 
 const SEND_LIMIT = 30_000;
 const FAREWELL_LIMIT = 8_000;
@@ -40,6 +41,10 @@ class Memory {
   async removeItem(key: string): Promise<void> {
     this.#items.delete(key);
   }
+}
+
+interface AttestationReader {
+  validateAttestation: (token: string, key: PublicKey) => Promise<Attestation>;
 }
 
 const ignore = (): void => undefined;
@@ -135,7 +140,8 @@ export class Relay {
 
   #boundVerification(): void {
     const { verify } = this.client.core;
+    (verify as unknown as AttestationReader).validateAttestation = readAttestation;
     const resolve = verify.resolve.bind(verify);
-    verify.resolve = (parameters) => within(resolve(parameters), VERIFY_LIMIT);
+    verify.resolve = (parameters) => within(resolve({ ...parameters, hash: "" }), VERIFY_LIMIT);
   }
 }

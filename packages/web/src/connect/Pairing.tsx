@@ -65,7 +65,7 @@ export function Pairing({ title, status, problem, isPairing, onPair, onStop }: P
         )}
       </form>
       <p className="hint">
-        A WalletConnect relay passes the messages between the app and this page. They are encrypted, so the relay cannot read them. It learns your IP address and when messages are sent.
+        A WalletConnect relay passes the messages between the app and this page. They are encrypted, so the relay cannot read them. WalletConnect learns your IP address, your browser and when messages are sent, so it can link connections you make from one place.
       </p>
       <p className="hint">The connection lives only in this page. Locking the wallet or closing this tab ends it.</p>
     </section>

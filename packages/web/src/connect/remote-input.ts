@@ -16,8 +16,7 @@ const LINK_PATTERN = /^wc:([^@?]+)@(\d+)(?:\?(.*))?$/;
 const KEY_PATTERN = /^[0-9a-f]{64}$/;
 const SECONDS_PATTERN = /^\d{1,12}$/;
 const INVISIBLE_PATTERN = /[\p{C}\s]+/gu;
-const DEFAULT_LIFETIME = 300_000;
-const MAXIMUM_LIFETIME = 604_800_000;
+const MAXIMUM_LIFETIME = 300_000;
 const TRUST_ORDER: readonly Trust[] = ["checked", "verified", "unverified", "mismatch", "scam"];
 
 const UNREADABLE_LINK = "This is not a WalletConnect link. Copy the link from the app again.";
@@ -141,6 +140,6 @@ export function readSignRequest(method: string, parameters: unknown, address: st
 }
 
 export function readExpiry(seconds: unknown, now: number): number {
-  if (typeof seconds !== "number" || !Number.isFinite(seconds)) return now + DEFAULT_LIFETIME;
+  if (typeof seconds !== "number" || !Number.isFinite(seconds)) return now + MAXIMUM_LIFETIME;
   return Math.min(seconds * 1_000, now + MAXIMUM_LIFETIME);
 }

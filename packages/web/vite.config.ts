@@ -26,6 +26,9 @@ const faucetUrl = process.env.WEB_FAUCET_URL ?? LOCAL_FAUCET;
 const walletConnectId = process.env.WEB_WALLETCONNECT_ID ?? WALLETCONNECT_ID;
 const walletConnectRelay = process.env.WEB_WALLETCONNECT_RELAY ?? WALLETCONNECT_RELAY;
 
+const isLoopback = ["127.0.0.1", "localhost"].includes(new URL(walletConnectRelay).hostname);
+if (!walletConnectRelay.startsWith("wss://") && !isLoopback) throw new Error("the WalletConnect relay needs a wss address");
+
 function testRunTransaction(step: string): string {
   const hash = testRun.find((entry) => entry.step === step)?.measured?.hash;
   if (!hash) throw new Error(`the recorded test run has no ${step}`);

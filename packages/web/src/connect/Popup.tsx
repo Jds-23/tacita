@@ -243,8 +243,8 @@ export function Popup({ source, remote, access }: PopupProps) {
       const parting = PARTINGS.includes(notice) ? notice : undefined;
       return (
         <Pairing
-          title={hasEnded ? (parting ?? NOTICES.disconnected).title : "Connect to an app"}
-          status={hasEnded ? (parting?.text ?? phase.reason) : notice?.text}
+          title={parting?.title ?? (hasEnded ? NOTICES.disconnected.title : "Connect to an app")}
+          status={parting?.text ?? (hasEnded ? phase.reason : notice?.text)}
           problem={phase.kind === "idle" ? (phase.problem ?? notice?.problem) : undefined}
           isPairing={phase.kind === "pairing"}
           onPair={pair}
