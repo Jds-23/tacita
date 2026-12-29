@@ -6,6 +6,7 @@ import type { Intent } from "../operation";
 import type { Session } from "../session";
 import type { Snapshot } from "../wallet/protocol";
 import { CopyButton, Problem, saveFile } from "./common";
+import { Accounts } from "./Accounts";
 import { type Draft, type FormKind, draftProblem, emptyDraft, toIntent } from "./draft";
 import { Envelope } from "./Envelope";
 import { Faucet } from "./Faucet";
@@ -61,6 +62,7 @@ function Balances({ snapshot, isCurrent }: { snapshot: Snapshot; isCurrent: bool
 
 export function Desk({ session, snapshot, isCurrent }: { session: Session; snapshot: Snapshot; isCurrent: boolean }) {
   const [draft, setDraft] = useState<Draft>(() => emptyDraft(snapshot.balances.length > 0 ? "swap" : "deposit"));
+  const [isInAccounts, setIsInAccounts] = useState(false);
   const [problem, setProblem] = useState<string>();
   const [reviewed, setReviewed] = useState<Intent>();
   const change = (changes: Partial<Draft>): void => {
@@ -82,29 +84,49 @@ export function Desk({ session, snapshot, isCurrent }: { session: Session; snaps
     setReviewed(undefined);
     if (isDone) change({ amount: "", memo: "", ...(reviewed?.kind === "faucet" ? { kind: "swap" } : {}) });
   };
+  const tabs = (
+    <nav className="tabs" aria-label="Kind of transaction">
+      {KINDS.map((kind) => (
+        <button
+          key={kind}
+          type="button"
+          aria-current={!isInAccounts && draft.kind === kind ? "page" : undefined}
+          onClick={() => {
+            setIsInAccounts(false);
+            change({ kind });
+          }}
+        >
+          {FORMS[kind].label}
+        </button>
+      ))}
+      <button type="button" aria-current={isInAccounts ? "page" : undefined} onClick={() => setIsInAccounts(true)}>
+        Accounts
+      </button>
+    </nav>
+  );
   return (
     <>
       <Balances snapshot={snapshot} isCurrent={isCurrent} />
       {hasFaucetFirst && <Faucet isFirst request={snapshot.faucetRequest} onStart={setReviewed} />}
       <div className="work">
-        <section className="sheet" aria-label="New transaction">
-          <nav className="tabs" aria-label="Kind of transaction">
-            {KINDS.map((kind) => (
-              <button key={kind} type="button" aria-current={draft.kind === kind ? "page" : undefined} onClick={() => change({ kind })}>
-                {FORMS[kind].label}
-              </button>
-            ))}
-          </nav>
-          {hasFaucet && !isEmpty && draft.kind === "deposit" && <Faucet request={snapshot.faucetRequest} onStart={setReviewed} />}
-          <form onSubmit={submit} className="stack" noValidate>
-            <Form key={draft.kind} draft={draft} available={available} session={session} change={change} />
-            {problem && <Problem>{problem}</Problem>}
-            <button type="submit" className={hasFaucetFirst ? "secondary" : "primary"}>
-              Review
-            </button>
-          </form>
-        </section>
-        <Envelope disclosure={disclose(intent, snapshot.crowd[draft.asset] ?? 0)} seed={snapshot.addressId} />
+        {isInAccounts ? (
+          <Accounts session={session} snapshot={snapshot} tabs={tabs} onReview={setReviewed} />
+        ) : (
+          <>
+            <section className="sheet" aria-label="New transaction">
+              {tabs}
+              {hasFaucet && !isEmpty && draft.kind === "deposit" && <Faucet request={snapshot.faucetRequest} onStart={setReviewed} />}
+              <form onSubmit={submit} className="stack" noValidate>
+                <Form key={draft.kind} draft={draft} available={available} session={session} change={change} />
+                {problem && <Problem>{problem}</Problem>}
+                <button type="submit" className={hasFaucetFirst ? "secondary" : "primary"}>
+                  Review
+                </button>
+              </form>
+            </section>
+            <Envelope disclosure={disclose(intent, snapshot.crowd[draft.asset] ?? 0)} seed={snapshot.addressId} />
+          </>
+        )}
       </div>
       <Record snapshot={snapshot} />
       {reviewed && <Review session={session} snapshot={snapshot} intent={reviewed} onClose={finish} />}

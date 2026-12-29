@@ -1,7 +1,7 @@
-use api::encoding::{Amount, Hex32, HexBytes, decode_hex_array};
+use api::encoding::{Amount, Hex32, HexBytes, decode_hex_array, encode_hex};
 use api::pool::{Order, Spend, SpendCall};
 use client::context::{StellarAddress, keccak};
-use client::keys::{Keys, Seed, ViewingKey};
+use client::keys::{AccountRoot, Keys, Seed, ViewingKey};
 use client::note::commit;
 use client::tree::Tree;
 use serde_json::Value;
@@ -9,6 +9,11 @@ use spec::binding::{Context, Operation, swap_body, transfer_body};
 use spec::note::{self, decode_digest, encode_digest};
 
 use crate::pool::{ADAPTER, RELAYER, context};
+
+const ACCOUNT_SECRETS: [&str; 2] = [
+    "8e294df0ed00c30292bfca2361022aeb3dca0a51b61a7461f5802abba94afc66",
+    "54da65f139c36d95b11f4ab34928f950c2bcb8f5116c59395250182d5f677e78",
+];
 
 fn field(vectors: &Value, name: &str) -> [u8; 32] {
     decode_hex_array(vectors[name].as_str().expect(name)).expect(name)
@@ -138,6 +143,20 @@ fn client_binding() -> usize {
     count
 }
 
+fn accounts() {
+    let (seed, network) = (Seed::new([7; 32]), [1; 32]);
+    let root = AccountRoot::derive(&seed, &network);
+    for (index, expected) in ACCOUNT_SECRETS.iter().enumerate() {
+        let index = u32::try_from(index).expect("index");
+        assert_eq!(encode_hex(root.secret(index).expose()), *expected);
+    }
+    assert_ne!(root.secret(0), AccountRoot::derive(&seed, &[2; 32]).secret(0));
+    assert_ne!(
+        root.secret(0),
+        AccountRoot::derive(&Seed::new([8; 32]), &network).secret(0)
+    );
+}
+
 fn keys() {
     let (first, second) = (context(1), context(2));
     let seed = Seed::new([7; 32]);
@@ -155,7 +174,8 @@ fn keys() {
         changed[position] = if changed[position] == b'q' { b'p' } else { b'q' };
         assert!(Seed::from_text(std::str::from_utf8(&changed).expect("ascii")).is_err());
     }
-    let debug = format!("{seed:?} {keys:?}");
+    accounts();
+    let debug = format!("{seed:?} {keys:?} {:?}", AccountRoot::derive(&seed, &first.network));
     assert!(debug.contains("redacted"));
     assert!(!debug.contains("7, 7"));
 }

@@ -23,6 +23,7 @@ const payee = process.env.WEB_LIVE_PAYEE;
 const swapAmount = process.env.WEB_LIVE_SWAP ?? "5";
 const sendAmount = process.env.WEB_LIVE_SEND ?? "2";
 const withdrawAmount = process.env.WEB_LIVE_WITHDRAW ?? "3";
+const fundAmount = process.env.WEB_LIVE_FUND ?? "20";
 const deployment = JSON.parse(readFileSync(join(ROOT, "deployments/testnet.json"), "utf8"));
 
 const seconds = (start) => `${((performance.now() - start) / 1_000).toFixed(1)} s`;
@@ -77,7 +78,7 @@ async function spend(page, name, action, outcome) {
   await capture(page, `${name}-confirmed`);
   const text = await dialog.innerText();
   const hash = await receiptHash(dialog);
-  const proof = /[\d.]+ kB, made here in \d+ ms/.exec(text)[0];
+  const proof = /[\d.]+ kB, made here in \d+ ms/.exec(text)?.[0] ?? "not needed";
   const record = await onChain(hash);
   console.log(`ok ${name} ${hash}`);
   console.log(`   ledger ${record.ledger}, proof ${proof}, review ready after ${reviewed}, submitted after ${submitted}, confirmed after ${confirmed}`);
@@ -121,6 +122,25 @@ async function fundFromFaucet(page) {
   assert.equal(await flows.balance(page, "XLM"), 100);
 }
 
+async function useAccount(page) {
+  const account = await flows.newAccount(page);
+  await flows.accountHolds(page, account, "Not funded yet");
+  const missing = await fetch(`${HORIZON}/accounts/${account}`);
+  assert.equal(missing.status, 404, "the new account already exists");
+  await flows.moveAccount(page, account, "Fund", fundAmount);
+  await spend(page, "fund-account", "Prove and fund", /^Funded/);
+  await flows.accountHolds(page, account, "XLM");
+  await capture(page, "account-funded");
+  const before = await flows.balance(page, "XLM");
+  await flows.moveAccount(page, account, "Shield back");
+  await spend(page, "shield-back", "Shield back", /^Shielded/);
+  const shielded = (await flows.balance(page, "XLM")) - before;
+  assert.ok(shielded > 0, "shielding back added nothing");
+  const left = await fetch(`${HORIZON}/accounts/${account}`).then((response) => response.json());
+  console.log(`ok account ${account} was created by the pool, shielded ${shielded.toFixed(4)} XLM back and keeps ${left.balances[0].balance} XLM`);
+  await capture(page, "account-shielded");
+}
+
 async function run(browser) {
   const opened = performance.now();
   const alice = await openPage(browser);
@@ -158,6 +178,8 @@ async function run(browser) {
   assert.equal(await flows.balance(bob, "XLM"), Number(sendAmount));
   console.log(`ok the second wallet shows ${sendAmount} XLM ${seconds(start)} after the sender clicked`);
   await capture(bob, "transfer-received");
+
+  await useAccount(alice);
 
   if (!payee) return console.log("ok no WEB_LIVE_PAYEE, so nothing is withdrawn");
   await flows.pick(alice, "Withdraw");

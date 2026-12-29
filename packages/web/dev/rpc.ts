@@ -1,6 +1,7 @@
 import {
   Keypair,
   SorobanDataBuilder,
+  StrKey,
   Transaction,
   TransactionBuilder,
   hash,
@@ -11,9 +12,10 @@ import {
 import deployment from "../../../deployments/testnet.json";
 import { type World, contractOf } from "./world";
 
-const ACCOUNT_BALANCE = 100_000_000_000n;
+const NATIVE_ASSET = 1;
 const RESOURCE_FEE = "250000";
 const LEDGER_LIFETIME = 100_000;
+const MISSING_ERROR = "HostError: Error(Contract, #6)";
 const TOKEN_ERROR = "HostError: Error(Contract, #21)";
 
 interface Call {
@@ -63,14 +65,16 @@ function treeEntry(key: string, parsed: xdr.LedgerKeyContractDataArm, world: Wor
   return { key, xdr: entry.toXDR("base64"), lastModifiedLedgerSeq: world.ledger };
 }
 
-function ledgerEntry(key: string, world: World): object {
+function ledgerEntry(key: string, world: World): object | undefined {
   const parsed = xdr.LedgerKey.fromXDR(key, "base64");
   if (parsed.type === "contractData") return treeEntry(key, parsed, world);
   if (parsed.type !== "account") return {};
+  const account = StrKey.encodeEd25519PublicKey(parsed.account.accountId.ed25519.toBytes());
+  if (!world.exists(account)) return undefined;
   const entry = new xdr.LedgerEntryDataAccount(
     new xdr.AccountEntry({
       accountId: parsed.account.accountId,
-      balance: ACCOUNT_BALANCE,
+      balance: world.balance(account, NATIVE_ASSET),
       seqNum: 1n,
       numSubEntries: 0,
       inflationDest: null,
@@ -100,6 +104,7 @@ function evaluate(call: Call, world: World): xdr.ScVal {
     return nativeToScVal([amount, world.amountOut(assets[0]!, assets[1]!, amount)], { type: "i128" });
   }
   if (world.asset(call.contract) > 0 && call.name === "balance") {
+    if (!world.exists(String(call.arguments[0])) && String(call.arguments[0]).startsWith("G")) throw new Error(MISSING_ERROR);
     return nativeToScVal(world.balance(String(call.arguments[0]), world.asset(call.contract)), { type: "i128" });
   }
   throw new Error(`the fixture has no ${call.name}`);
@@ -132,6 +137,7 @@ function send(envelope: string, world: World): object {
   if (name !== "deposit") return { ...answer, status: "ERROR" };
   const [from, asset, amount, inner] = values as [string, number, bigint, Uint8Array];
   world.deposit(from, asset, amount, text(inner), answer.hash);
+  world.pay(from, BigInt(transaction.fee));
   return { ...answer, status: "PENDING" };
 }
 
@@ -154,7 +160,7 @@ export function answerRpc(method: string, parameters: Parameters, world: World):
     case "getEvents":
       return { events: [], cursor: `${BigInt(world.ledger + 1) << LEDGER_SHIFT}-0`, latestLedger: world.ledger };
     case "getLedgerEntries":
-      return { latestLedger: world.ledger, entries: (parameters.keys as string[]).map((key) => ledgerEntry(key, world)) };
+      return { latestLedger: world.ledger, entries: (parameters.keys as string[]).map((key) => ledgerEntry(key, world)).filter((entry) => entry !== undefined) };
     case "simulateTransaction":
       return simulate(String(parameters.transaction), world);
     case "sendTransaction":

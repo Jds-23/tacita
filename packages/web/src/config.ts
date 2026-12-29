@@ -8,6 +8,7 @@ export interface Asset {
   readonly decimals: number;
 }
 
+const NATIVE_CODE = "XLM";
 const FIXTURE_URL = "http://127.0.0.1:8799";
 const EXPLORER_URL = "https://stellar.expert/explorer/testnet";
 
@@ -35,6 +36,10 @@ export function assetById(id: number): Asset {
   if (!asset) throw new Error(`asset ${id} is not listed in this deployment`);
   return asset;
 }
+
+const native = assets.find(({ code }) => code === NATIVE_CODE);
+if (!native) throw new Error("the deployment does not list the network token");
+export const nativeAsset: Asset = native;
 
 export const testRunLinks = {
   swap: `${EXPLORER_URL}/tx/${__TEST_RUN__.swap}`,

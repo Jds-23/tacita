@@ -10,6 +10,11 @@ export interface FaucetRequest {
   readonly expiryLedger: number;
 }
 
+export interface DisposableAccount {
+  readonly index: number;
+  readonly address: string;
+}
+
 export interface Snapshot {
   readonly address: string;
   readonly addressId: string;
@@ -21,6 +26,7 @@ export interface Snapshot {
   readonly crowd: Record<number, number>;
   readonly reservedUntil: number | undefined;
   readonly faucetRequest: FaucetRequest | undefined;
+  readonly accounts: readonly DisposableAccount[];
 }
 
 export type SpendRequest =
@@ -59,6 +65,9 @@ export interface WalletApi {
   requestFaucet(account: string, asset: number, units: string, expiryLedger: number): Promise<Snapshot>;
   prove(request: SpendRequest, terms: Terms): Promise<Proved>;
   reserve(nullifiers: string[], expiryLedger: number): Promise<Snapshot>;
+  addAccount(): Promise<Snapshot>;
+  signAsAccount(address: string, envelope: string): Promise<string>;
+  revealAccount(address: string, passphrase: string): Promise<string>;
 }
 
 export type Method = keyof WalletApi;

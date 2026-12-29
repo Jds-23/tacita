@@ -4,6 +4,7 @@ use bech32::primitives::decode::CheckedHrpstring;
 use bech32::{Bech32m, Hrp};
 use hkdf::Hkdf;
 use sha2::Sha256;
+use spec::binding::Hash;
 use spec::hash::Digest;
 use spec::note::{self, DIGEST_BYTES, WIDE_DIGEST_BYTES};
 use zeroize::{Zeroize, Zeroizing};
@@ -23,6 +24,7 @@ const LABEL_NULLIFIER: &[u8] = b"nullifier";
 const LABEL_BLINDING: &[u8] = b"blinding";
 const LABEL_ENCRYPTION: &[u8] = b"encryption";
 const LABEL_DEPOSIT: &[u8] = b"deposit";
+const LABEL_ACCOUNT: &[u8] = b"account";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyError {
@@ -119,6 +121,24 @@ fn expand_bytes(derivation: &Hkdf<Sha256>, info: &[&[u8]]) -> SecretBytes {
     let mut bytes = Zeroizing::new([0u8; SECRET_BYTES]);
     expand(derivation, info, bytes.as_mut_slice());
     SecretBytes::new(*bytes)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountRoot(SecretBytes);
+
+impl AccountRoot {
+    pub fn derive(seed: &Seed, network: &Hash) -> Self {
+        let derivation = Hkdf::<Sha256>::new(Some(network), seed.expose());
+        Self(expand_bytes(&derivation, &[LABEL_ACCOUNT]))
+    }
+
+    pub fn secret(&self, index: u32) -> SecretBytes {
+        let derivation = Hkdf::<Sha256>::from_prk(self.0.expose());
+        assert!(derivation.is_ok());
+        derivation
+            .map(|derivation| expand_bytes(&derivation, &[&index.to_be_bytes()]))
+            .unwrap_or_else(|_| unreachable!())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

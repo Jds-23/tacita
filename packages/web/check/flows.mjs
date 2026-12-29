@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-const PASSPHRASE = "correct horse battery";
+export const PASSPHRASE = "correct horse battery";
 const SETTLE_TIMEOUT = 30_000;
 
 export async function createWallet(page) {
@@ -84,3 +84,22 @@ export async function quoteSwap(page, value) {
   await amount(page, value);
   await page.locator(".quote-output").waitFor();
 }
+
+export const accountRow = (page, position = 0) => page.locator("[data-account]").nth(position);
+
+export async function newAccount(page) {
+  await pick(page, "Accounts");
+  const known = await page.locator("[data-account]").count();
+  await page.getByRole("button", { name: "New disposable account" }).click();
+  await page.locator("[data-account]").nth(known).waitFor();
+  return accountRow(page).getAttribute("data-account");
+}
+
+export async function moveAccount(page, address, action, value) {
+  await pick(page, "Accounts");
+  await page.locator(`[data-account="${address}"]`).getByRole("button", { name: action, exact: true }).click();
+  if (value) await amount(page, value);
+  else await page.getByRole("button", { name: /Use all$/ }).click();
+}
+
+export const accountHolds = (page, address, text) => page.locator(`[data-account="${address}"] .account-balance`, { hasText: text }).waitFor({ timeout: SETTLE_TIMEOUT });

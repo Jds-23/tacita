@@ -27,6 +27,7 @@ const STEP_LABELS: Record<Step, string> = {
   prove: "Create the proof in this browser",
   check: "Check the proof before it leaves",
   sign: `Sign in ${WALLET_NAME}`,
+  signHere: "Sign with the key of this account",
   submit: "Hand over the transaction",
   confirm: "Submitted. Waiting to see it in the pool",
 };
@@ -36,6 +37,8 @@ const ACTIONS: Record<Intent["kind"], string> = {
   deposit: `Sign in ${WALLET_NAME}`,
   transfer: "Prove and send",
   withdraw: "Prove and withdraw",
+  fund: "Prove and fund",
+  shield: "Shield back",
   swap: "Prove and swap",
 };
 
@@ -45,10 +48,12 @@ const PLANNING: Record<Intent["kind"], string> = {
   deposit: "Checking the account and the pool…",
   transfer: ASKING_RELAYER,
   withdraw: ASKING_RELAYER,
+  fund: ASKING_RELAYER,
+  shield: "Checking the account and the pool…",
   swap: ASKING_RELAYER,
 };
 
-const DONE: Record<Intent["kind"], string> = { faucet: "Received", deposit: "Deposited", transfer: "Sent", withdraw: "Withdrawn", swap: "Swapped" };
+const DONE: Record<Intent["kind"], string> = { faucet: "Received", deposit: "Deposited", transfer: "Sent", withdraw: "Withdrawn", fund: "Funded", shield: "Shielded", swap: "Swapped" };
 
 const mergesLeft = (plan: Plan): number => (plan.kind === "spend" ? plan.mergesLeft : 0);
 

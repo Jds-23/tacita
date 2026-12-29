@@ -30,6 +30,14 @@ assert.deepEqual(
   ["deposited", "deposited", "deposited", "sent", "swapped"],
 );
 
+const accountSecret = (config, seed, index) => Buffer.from(wasm.Accounts.fromSeed(config, seed).secret(index)).toString("hex");
+const firstAccount = accountSecret(fixture.config, fixture.seed, 0);
+assert.equal(firstAccount.length, 64);
+assert.equal(accountSecret(fixture.other_config, fixture.seed, 0), firstAccount);
+assert.notEqual(accountSecret(fixture.config, fixture.seed, 1), firstAccount);
+assert.notEqual(accountSecret(fixture.config, fixture.receiver_seed, 0), firstAccount);
+fails(() => wasm.Accounts.fromSeed(fixture.config, fixture.viewing_key));
+
 const receiver = wasm.Wallet.fromSeed(fixture.config, fixture.receiver_seed);
 receiver.apply(fixture.batch);
 assert.deepEqual(receiver.balances(), [{ asset: 1, available: "420", pending: "0" }]);

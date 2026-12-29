@@ -1,5 +1,5 @@
 import { describe, formatUnits } from "./amount";
-import { assetById, hasFaucet } from "./config";
+import { assetById, hasFaucet, nativeAsset } from "./config";
 import type { Intent, Plan } from "./operation";
 
 export interface Fact {
@@ -98,6 +98,42 @@ function describeWithdrawal(intent: Extract<Intent, { kind: "withdraw" }>, plan:
   };
 }
 
+function describeFunding(intent: Extract<Intent, { kind: "fund" }>, plan: Plan | undefined, crowd: number): Disclosure {
+  return {
+    headline: "A public account that does not say it is yours.",
+    visible: [
+      { label: "Disposable account", value: intent.recipient ? shorten(intent.recipient) : "The account you choose" },
+      { label: "Asset and amount", value: amountLabel(intent.units, intent.asset) },
+      { label: "Relayer fee", value: plan?.kind === "spend" ? describe(plan.terms.fee, intent.asset) : PENDING },
+      { label: "Time", value: LANDING },
+      { label: "What the account does next", value: "Every balance, trade and payment" },
+    ],
+    hidden: [
+      { label: "Who owns the account", value: "You" },
+      { label: "Where the money came from", value: "The note you spend is not named" },
+      { label: "What you have left", value: "Your remaining balance" },
+    ],
+    caution: `${crowdCaution(crowd, intent.asset)} Do not pay this account from another account of yours, that links the two.`,
+  };
+}
+
+function describeShielding(intent: Extract<Intent, { kind: "shield" }>, plan: Plan | undefined): Disclosure {
+  return {
+    headline: "The money goes back under the seal.",
+    visible: [
+      { label: "Disposable account", value: intent.account ? shorten(intent.account) : "The account you choose" },
+      { label: "Asset and amount", value: amountLabel(intent.units, intent.asset) },
+      { label: "Time", value: LANDING },
+      ...(plan?.kind === "deposit" ? [{ label: "Highest network fee", value: `${formatUnits(plan.networkFee, nativeAsset)} XLM` }] : []),
+    ],
+    hidden: [
+      { label: "Your private address", value: "Never written on chain" },
+      { label: "What you do with it next", value: "Later spends do not name this deposit" },
+    ],
+    caution: "Shielding the same amount you took out, or doing it soon after, makes the two easy to match.",
+  };
+}
+
 function describeSwap(intent: Extract<Intent, { kind: "swap" }>, plan: Plan | undefined, crowd: number): Disclosure {
   const spend = plan?.kind === "spend" ? plan : undefined;
   return {
@@ -147,6 +183,10 @@ export function disclose(intent: Intent, crowd: number, plan?: Plan): Disclosure
       return describeTransfer(intent, plan);
     case "withdraw":
       return describeWithdrawal(intent, plan, crowd);
+    case "fund":
+      return describeFunding(intent, plan, crowd);
+    case "shield":
+      return describeShielding(intent, plan);
     case "swap":
       return describeSwap(intent, plan, crowd);
   }

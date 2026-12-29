@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { Address, Keypair, StrKey } from "@stellar/stellar-sdk";
+import { Address, Keypair } from "@stellar/stellar-sdk";
 import deployment from "../../../deployments/testnet.json";
+import { fixtureAccount } from "../src/fixture/account";
 import type { PoolEvent, SpendCall } from "../src/wasm/client_wasm.js";
 
 interface FixtureLedger {
@@ -25,8 +26,10 @@ export const LEDGER_MILLISECONDS = 1_500;
 export const RELAYER_FEE = 20_000n;
 export const EXPIRY_LEDGERS = 120;
 const UNIT = 10_000_000n;
+const NATIVE_ASSET = 1;
 export const FAUCET_ASSET = 1;
 export const FAUCET_AMOUNT = 100n * UNIT;
+const NEW_ACCOUNT_MINIMUM = UNIT;
 const FUNDED = 10_000n * UNIT;
 const FEE_NUMERATOR = 997n;
 const FEE_DENOMINATOR = 1_000n;
@@ -66,6 +69,7 @@ function requireThat(condition: boolean, code: Refusal): asserts condition {
 export class World {
   readonly relayer = Keypair.random().publicKey();
   readonly faucet = Keypair.random().publicKey();
+  readonly #funded = new Set([fixtureAccount.publicKey(), this.faucet, deployment.admin]);
   readonly #given = new Map<string, string>();
   readonly events: PoolEvent[] = [];
   readonly #ledger = new wasm.FixtureLedger(deployment.network_id, deployment.pool, deployment.verifier);
@@ -103,7 +107,15 @@ export class World {
   }
 
   balance(account: string, asset: number): bigint {
-    return this.#balances.get(`${account}/${asset}`) ?? FUNDED;
+    return this.#balances.get(`${account}/${asset}`) ?? (this.#funded.has(account) ? FUNDED : 0n);
+  }
+
+  exists(account: string): boolean {
+    return this.#funded.has(account) || this.#balances.has(`${account}/${NATIVE_ASSET}`);
+  }
+
+  pay(account: string, amount: bigint): void {
+    this.#balances.set(`${account}/${NATIVE_ASSET}`, this.balance(account, NATIVE_ASSET) - amount);
   }
 
   amountOut(assetIn: number, assetOut: number, amount: bigint): bigint {
@@ -134,10 +146,6 @@ export class World {
     this.deposit(this.faucet, asset, FAUCET_AMOUNT, inner, transaction);
     this.#given.set(inner, transaction);
     return transaction;
-  }
-
-  isKnownAccount(account: string): boolean {
-    return StrKey.isValidEd25519PublicKey(account);
   }
 
   submit(call: SpendCall): string {
@@ -176,6 +184,7 @@ export class World {
     }
     if (call.operation === "withdraw") {
       const received = BigInt(withdrawal) - BigInt(fee);
+      requireThat(this.exists(call.recipient) || (asset === NATIVE_ASSET && received >= NEW_ACCOUNT_MINIMUM), "simulation_failed");
       this.#balances.set(`${call.recipient}/${asset}`, this.balance(call.recipient, asset) + received);
       return { operation: "withdraw", nullifiers, commitments, asset, withdrawal, fee, recipient: call.recipient };
     }

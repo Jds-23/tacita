@@ -1,5 +1,6 @@
-import { assets, contracts, poolConfig } from "../config";
+import { assets, contracts, network, poolConfig } from "../config";
 import init, {
+  Accounts,
   type Batch,
   type FailureCode,
   type Pending,
@@ -10,6 +11,7 @@ import init, {
   addressId,
   generateSeed,
 } from "../wasm/client_wasm.js";
+import { AccountBook } from "./accounts";
 import type { FaucetRequest, ProvingStage, PublicEvent, Snapshot, SpendRequest, WalletApi, WorkerRequest, WorkerResponse } from "./protocol";
 import { eraseRecords, readRecord, writeRecord } from "./storage";
 import { type Sealed, type Vault, createVault, openVault, seal, unseal } from "./vault";
@@ -18,6 +20,7 @@ const VAULT_RECORD = "vault";
 const CHAIN_RECORD = `chain/${contracts.pool}`;
 const PENDING_RECORD = `pending/${contracts.pool}`;
 const FAUCET_RECORD = `faucet/${contracts.pool}`;
+const ACCOUNTS_RECORD = `accounts/${network.id}`;
 const LOCK_NAME = "open-wallet";
 
 interface WorkerScope {
@@ -28,6 +31,7 @@ interface WorkerScope {
 interface Session {
   readonly wallet: Wallet;
   readonly key: CryptoKey;
+  readonly accounts: AccountBook;
   chain: Batch | undefined;
   faucetRequest: FaucetRequest | undefined;
 }
@@ -56,8 +60,20 @@ function openFaucetRequest(): FaucetRequest | undefined {
   return hasLanded ? undefined : faucetRequest;
 }
 
+const paidAccounts = (): ReadonlySet<string> =>
+  new Set((current().chain?.events ?? []).flatMap((event) => (event.operation === "withdraw" ? [event.recipient] : [])));
+
+async function saveAccounts(): Promise<void> {
+  const { accounts, key } = current();
+  await writeRecord(ACCOUNTS_RECORD, await seal(key, ACCOUNTS_RECORD, String(accounts.count)));
+}
+
+async function discoverAccounts(): Promise<void> {
+  if (current().accounts.discover(paidAccounts())) await saveAccounts();
+}
+
 function snapshot(): Snapshot {
-  const { wallet, chain } = current();
+  const { wallet, chain, accounts } = current();
   const { spends, hold } = wallet.pending;
   const expiries = [...spends.map((spend) => spend.expiry_ledger), ...(hold.kind === "until" ? [hold.ledger] : [])];
   return {
@@ -71,6 +87,7 @@ function snapshot(): Snapshot {
     crowd: Object.fromEntries(assets.map(({ id }) => [id, wallet.anonymityUpperBound(id)])),
     reservedUntil: expiries.length > 0 ? Math.max(...expiries) : undefined,
     faucetRequest: openFaucetRequest(),
+    accounts: accounts.list(),
   };
 }
 
@@ -92,7 +109,10 @@ async function claimWallet(): Promise<void> {
 async function openSession(seed: string, key: CryptoKey, isNew = false): Promise<Snapshot> {
   const wallet = Wallet.fromSeed(poolConfig, seed);
   await claimWallet();
-  session = { wallet, key, chain: undefined, faucetRequest: undefined };
+  const saved = await readRecord<Sealed>(ACCOUNTS_RECORD);
+  const count = saved ? Number(await unseal(key, ACCOUNTS_RECORD, saved)) : 0;
+  const accounts = new AccountBook(Accounts.fromSeed(poolConfig, seed), count);
+  session = { wallet, key, accounts, chain: undefined, faucetRequest: undefined };
   const chain = await readRecord<Batch>(CHAIN_RECORD);
   if (chain) {
     try {
@@ -109,6 +129,7 @@ async function openSession(seed: string, key: CryptoKey, isNew = false): Promise
   await savePending();
   const request = await readRecord<Sealed>(FAUCET_RECORD);
   if (request) session.faucetRequest = JSON.parse(await unseal(key, FAUCET_RECORD, request)) as FaucetRequest;
+  await discoverAccounts();
   return snapshot();
 }
 
@@ -160,6 +181,7 @@ const handlers = (enter: (stage: ProvingStage) => void): WalletApi => ({
     current().chain = merged;
     await writeRecord(CHAIN_RECORD, merged);
     await savePending();
+    await discoverAccounts();
     return snapshot();
   },
   funding: async (asset, units) => current().wallet.funding(asset, units),
@@ -201,6 +223,16 @@ const handlers = (enter: (stage: ProvingStage) => void): WalletApi => ({
     current().wallet.reserveSpend(provedCall);
     await savePending();
     return snapshot();
+  },
+  addAccount: async () => {
+    current().accounts.add(paidAccounts());
+    await saveAccounts();
+    return snapshot();
+  },
+  signAsAccount: async (address, envelope) => current().accounts.sign(address, envelope),
+  revealAccount: async (address, passphrase) => {
+    await openVault(await storedVault(), passphrase);
+    return current().accounts.secret(address);
   },
 });
 

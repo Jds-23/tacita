@@ -3,7 +3,7 @@ import { isStellarAddress } from "../chain/stellar";
 import { assetById, assets } from "../config";
 import type { Intent } from "../operation";
 
-export type FormKind = Exclude<Intent["kind"], "faucet">;
+export type FormKind = Exclude<Intent["kind"], "faucet" | "fund" | "shield">;
 
 const MEMO_BYTES = 36;
 

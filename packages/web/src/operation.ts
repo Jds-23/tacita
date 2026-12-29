@@ -2,9 +2,10 @@ import type { Transaction } from "@stellar/stellar-sdk";
 import { signWithAccount } from "./chain/account";
 import { type FaucetStatus, fetchFaucet, requestFunds } from "./chain/faucet";
 import { type QuoteRequest, fetchTerms, isExpiryUsable, submitSpend } from "./chain/relayer";
-import { type PriceQuote, Delivery, buildDeposit, hasFailed, publicBalance, quoteSwap, swapRoute } from "./chain/stellar";
+import { type PriceQuote, Delivery, NEW_ACCOUNT_MINIMUM, accountState, buildDeposit, hasFailed, publicBalance, isUserAccount, quoteSwap, swapRoute } from "./chain/stellar";
 import { pause } from "./chain/servers";
-import { assetById } from "./config";
+import { describe } from "./amount";
+import { assetById, nativeAsset } from "./config";
 import { NotLanded, type Refusal, Refused, Unreachable, isOutage, isUnavailable, messageOf } from "./errors";
 import type { Session } from "./session";
 import type { Terms } from "./wasm/client_wasm.js";
@@ -25,11 +26,13 @@ export type Intent =
   | { readonly kind: "deposit"; readonly asset: number; readonly units: bigint; readonly account: string }
   | { readonly kind: "transfer"; readonly asset: number; readonly units: bigint; readonly recipient: string; readonly recipientId: string; readonly memo: string }
   | { readonly kind: "withdraw"; readonly asset: number; readonly units: bigint; readonly recipient: string }
+  | { readonly kind: "fund"; readonly asset: number; readonly units: bigint; readonly recipient: string }
+  | { readonly kind: "shield"; readonly asset: number; readonly units: bigint; readonly account: string }
   | { readonly kind: "swap"; readonly asset: number; readonly units: bigint; readonly assetOut: number; readonly toleranceBasisPoints: number };
 
 export interface DepositPlan {
   readonly kind: "deposit";
-  readonly intent: Extract<Intent, { kind: "deposit" }>;
+  readonly intent: Extract<Intent, { kind: "deposit" | "shield" }>;
   readonly transaction: Transaction;
   readonly networkFee: bigint;
   readonly counter: number;
@@ -46,7 +49,7 @@ export interface FaucetPlan {
 
 export interface SpendPlan {
   readonly kind: "spend";
-  readonly intent: Exclude<Intent, { kind: "deposit" | "faucet" }>;
+  readonly intent: Exclude<Intent, { kind: "deposit" | "shield" | "faucet" }>;
   readonly request: SpendRequest;
   readonly terms: Terms;
   readonly price: PriceQuote | undefined;
@@ -56,7 +59,7 @@ export interface SpendPlan {
 }
 
 export type Plan = DepositPlan | FaucetPlan | SpendPlan;
-export type Step = ProvingStage | "ask" | "sign" | "submit" | "confirm";
+export type Step = ProvingStage | "ask" | "sign" | "signHere" | "submit" | "confirm";
 export type Report = (step: Step) => void;
 
 export interface Receipt {
@@ -71,7 +74,9 @@ const STEPS: Record<Plan["kind"], readonly Step[]> = {
   spend: ["build", "prove", "check", "submit", "confirm"],
 };
 
-export const stepsOf = (plan: Plan): readonly Step[] => STEPS[plan.kind];
+const SHIELD_STEPS: readonly Step[] = ["signHere", "submit", "confirm"];
+
+export const stepsOf = (plan: Plan): readonly Step[] => (plan.intent.kind === "shield" ? SHIELD_STEPS : STEPS[plan.kind]);
 
 type FaucetIntent = FaucetPlan["intent"];
 export const offeredIntent = ({ account, asset, amount }: FaucetStatus): FaucetIntent => ({ kind: "faucet", asset, units: BigInt(amount), account });
@@ -85,6 +90,15 @@ const quoteRequest = (request: SpendRequest): QuoteRequest =>
 export const minimumOutput = (output: bigint, toleranceBasisPoints: number): bigint =>
   (output * (BASIS_POINTS - BigInt(toleranceBasisPoints))) / BASIS_POINTS;
 
+async function checkRemainder({ account, asset, units }: DepositPlan["intent"], networkFee: bigint): Promise<void> {
+  const state = await accountState(account);
+  if (!state) throw new Error("This account does not exist on testnet yet. Fund it first.");
+  const free = state.balance - state.reserve - networkFee;
+  if (asset === nativeAsset.id && units > free) {
+    throw new Error(`Stellar keeps a reserve in every account, and the network fee is paid from it too. You can shield at most ${describe(free > 0n ? free : 0n, asset)}.`);
+  }
+}
+
 async function planDeposit(session: Session, intent: DepositPlan["intent"]): Promise<DepositPlan> {
   const { ledger } = await session.sync();
   const balance = await publicBalance(intent.account, assetById(intent.asset)).catch((error: unknown) => {
@@ -94,6 +108,7 @@ async function planDeposit(session: Session, intent: DepositPlan["intent"]): Pro
   if (balance < intent.units) throw new Error("The connected Stellar account does not hold this amount.");
   const { counter, call } = await session.worker.call("prepareDeposit", intent.asset, intent.units.toString());
   const { transaction, networkFee } = await buildDeposit(intent.account, call);
+  if (intent.kind === "shield") await checkRemainder(intent, networkFee);
   return { kind: "deposit", intent, transaction, networkFee, counter, inner: call.inner, expiryLedger: ledger + DEPOSIT_EXPIRY_LEDGERS };
 }
 
@@ -120,9 +135,13 @@ async function planFaucet(session: Session): Promise<FaucetPlan> {
   return { kind: "faucet", intent: requestedIntent(faucetRequest), inner: faucetRequest.inner, expiryLedger: ledger + DEPOSIT_EXPIRY_LEDGERS };
 }
 
-async function checkRecipient(recipient: string, asset: number): Promise<void> {
-  await publicBalance(recipient, assetById(asset)).catch((error: unknown) => {
+async function checkRecipient(recipient: string, asset: number, received: bigint): Promise<void> {
+  await publicBalance(recipient, assetById(asset)).catch(async (error: unknown) => {
     if (error instanceof NotLanded) {
+      if (asset === nativeAsset.id && isUserAccount(recipient) && !(await accountState(recipient))) {
+        if (received >= NEW_ACCOUNT_MINIMUM) return;
+        throw new Error(`This account does not exist yet. It needs at least ${describe(NEW_ACCOUNT_MINIMUM, asset)} after the relayer fee to be created.`);
+      }
       throw new Error(`The recipient cannot receive ${assetById(asset).code} yet. The account needs funding or a trustline first.`);
     }
     throw error;
@@ -146,11 +165,11 @@ async function planSpend(session: Session, intent: SpendPlan["intent"]): Promise
     const request = { kind: "transfer", asset: intent.asset, units, recipient: intent.recipient, memo: intent.memo } as const;
     return { ...plan, request, terms, price: undefined, minimumOut: undefined };
   }
-  const terms = await fetchTerms({ operation: intent.kind, asset: intent.asset }, snapshot.ledger);
+  const terms = await fetchTerms({ operation: intent.kind === "swap" ? "swap" : "withdraw", asset: intent.asset }, snapshot.ledger);
   const remaining = intent.units - BigInt(terms.fee);
   if (remaining <= 0n) throw new Error("The relayer fee is higher than this amount.");
-  if (intent.kind === "withdraw") {
-    await checkRecipient(intent.recipient, intent.asset);
+  if (intent.kind === "withdraw" || intent.kind === "fund") {
+    await checkRecipient(intent.recipient, intent.asset, remaining);
     const request = { kind: "withdraw", asset: intent.asset, units, recipient: intent.recipient } as const;
     return { ...plan, request, terms, price: undefined, minimumOut: undefined };
   }
@@ -170,7 +189,7 @@ async function planSpend(session: Session, intent: SpendPlan["intent"]): Promise
 
 export function planOperation(session: Session, intent: Intent): Promise<Plan> {
   if (intent.kind === "faucet") return planFaucet(session);
-  return intent.kind === "deposit" ? planDeposit(session, intent) : planSpend(session, intent);
+  return intent.kind === "deposit" || intent.kind === "shield" ? planDeposit(session, intent) : planSpend(session, intent);
 }
 
 type Landed = (event: PublicEvent) => boolean;
@@ -238,8 +257,10 @@ async function runFaucet(session: Session, plan: FaucetPlan, report: Report): Pr
 }
 
 async function runDeposit(session: Session, plan: DepositPlan, report: Report): Promise<Receipt> {
-  report("sign");
-  const signed = await signWithAccount(plan.transaction.toXDR(), plan.intent.account);
+  const { kind, account } = plan.intent;
+  const envelope = plan.transaction.toXDR();
+  report(kind === "shield" ? "signHere" : "sign");
+  const signed = kind === "shield" ? await session.worker.call("signAsAccount", account, envelope) : await signWithAccount(envelope, account);
   report("submit");
   await session.worker.call("reserveDeposit", plan.counter, plan.expiryLedger);
   const delivery = new Delivery(plan.transaction, signed);

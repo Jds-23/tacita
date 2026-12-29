@@ -1,4 +1,5 @@
-import { Keypair, Networks, TransactionBuilder } from "@stellar/stellar-sdk";
+import { type Keypair, Networks, TransactionBuilder } from "@stellar/stellar-sdk";
+import { fixtureAccount } from "./account";
 
 const REQUEST = "FREIGHTER_EXTERNAL_MSG_REQUEST";
 const RESPONSE = "FREIGHTER_EXTERNAL_MSG_RESPONSE";
@@ -29,7 +30,7 @@ function answer(request: ExtensionRequest, account: Keypair): object {
 }
 
 export function installFixtureExtension(): void {
-  const account = Keypair.random();
+  const account = fixtureAccount;
   window.addEventListener("message", ({ data, source }: MessageEvent<ExtensionRequest | undefined>) => {
     if (source !== window || data?.source !== REQUEST) return;
     window.postMessage({ source: RESPONSE, messagedId: data.messageId, ...answer(data, account) }, window.location.origin);

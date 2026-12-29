@@ -9,7 +9,7 @@ use api::pool::SpendCall;
 use client::address::{Address, AddressError};
 use client::context::StellarAddress;
 use client::history::memo_from_text;
-use client::keys::{Keys, SEED_BYTES, Seed, SpendKey, ViewingKey};
+use client::keys::{AccountRoot, Keys, SEED_BYTES, Seed, SpendKey, ViewingKey};
 use client::pending::{Intent, MAXIMUM_EXPIRY_LEDGERS, Pending, PendingSpend};
 use client::request::RequestError;
 use client::select::Selection;
@@ -102,6 +102,30 @@ pub fn address_id(
 #[wasm_bindgen(js_name = maximumExpiryLedgers)]
 pub fn maximum_expiry_ledgers() -> u32 {
     MAXIMUM_EXPIRY_LEDGERS
+}
+
+#[wasm_bindgen]
+pub struct Accounts {
+    root: AccountRoot,
+}
+
+#[wasm_bindgen]
+impl Accounts {
+    #[wasm_bindgen(js_name = fromSeed)]
+    pub fn from_seed(
+        #[wasm_bindgen(unchecked_param_type = "PoolConfig")] config: JsValue,
+        seed: String,
+    ) -> Result<Accounts, Failure> {
+        let context = read::<view::PoolConfig>(config)?.context()?;
+        let seed = Seed::from_text(&Zeroizing::new(seed))?;
+        Ok(Self {
+            root: AccountRoot::derive(&seed, &context.network),
+        })
+    }
+
+    pub fn secret(&self, index: u32) -> Vec<u8> {
+        self.root.secret(index).expose().to_vec()
+    }
 }
 
 #[wasm_bindgen]

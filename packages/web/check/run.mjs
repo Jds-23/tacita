@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize } from "node:path";
 import { chromium } from "playwright-core";
+import { Keypair } from "@stellar/stellar-sdk";
 import * as flows from "./flows.mjs";
 import { checkOutages, stellarServers } from "./outage.mjs";
 
@@ -182,6 +183,8 @@ async function checkProduction(browser) {
   assert.equal(await flows.balance(alice, "XLM"), 60);
   report("a refused spend waits with its notes reserved, and the same proof lands later");
 
+  await checkAccounts(browser, url);
+
   await checkUncertainSpends(alice, bob);
 
   await setOutage("relayer", true);
@@ -221,6 +224,63 @@ async function checkProduction(browser) {
     report,
   });
   server.close();
+}
+
+async function checkAccounts(browser, url) {
+  const page = await productionPage(browser, url);
+  const seed = await flows.createWallet(page);
+  await flows.useFaucet(page);
+  const account = await flows.newAccount(page);
+  assert.match(account, /^G[A-Z2-7]{55}$/);
+  await flows.accountHolds(page, account, "Not funded yet");
+  assert.ok(await flows.accountRow(page).getByRole("button", { name: "Shield back" }).isDisabled());
+  await flows.moveAccount(page, account, "Fund", "2");
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await page.getByText("Use at least 5 XLM").waitFor();
+  await flows.amount(page, "20");
+  await checkAccessibility(page, "accounts");
+  const funding = await flows.review(page);
+  await checkAccessibility(page, "funding review");
+  await flows.finish(funding, "Prove and fund", /^Funded 20 XLM/);
+  await flows.accountHolds(page, account, "19.998 XLM");
+  assert.equal(await flows.balance(page, "XLM"), 80);
+  report("a new disposable account is created by funding it from the sealed balance");
+
+  await flows.moveAccount(page, account, "Shield back", "19.9");
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await page.getByText(/You can shield at most 18\.\d+ XLM/).waitFor();
+  await page.getByRole("button", { name: "Close" }).click();
+  await flows.moveAccount(page, account, "Shield back");
+  await flows.finish(await flows.review(page), "Shield back", /^Shielded 18\.898 XLM/);
+  assert.equal(await flows.balance(page, "XLM"), 98.898);
+  report("the account shields its money back with its own key and keeps its reserve");
+
+  await flows.accountRow(page).getByRole("button", { name: "Export key" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Passphrase").fill("wrong");
+  await dialog.getByRole("button", { name: "Show key" }).click();
+  await dialog.getByText("This passphrase does not open the wallet.").waitFor();
+  await dialog.getByLabel("Passphrase").fill(flows.PASSPHRASE);
+  await dialog.getByRole("button", { name: "Show key" }).click();
+  const secret = await dialog.locator(".seed-text").textContent();
+  assert.equal(Keypair.fromSecret(secret).publicKey(), account);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  const unused = await flows.newAccount(page);
+  assert.notEqual(unused, account);
+  await page.reload();
+  await flows.unlock(page);
+  await flows.pick(page, "Accounts");
+  assert.equal(await page.locator("[data-account]").count(), 2);
+
+  const restored = await productionPage(browser, url);
+  await flows.restoreWallet(restored, seed);
+  await flows.pick(restored, "Accounts");
+  assert.equal(await restored.locator("[data-account]").count(), 1);
+  assert.equal(await flows.accountRow(restored).getAttribute("data-account"), account);
+  assert.equal(await flows.newAccount(restored), unused);
+  report("the exported key opens the account, and the seed alone finds funded accounts again");
+  await page.context().close();
+  await restored.context().close();
 }
 
 async function fillWithdrawal(page, asset) {
@@ -422,6 +482,8 @@ async function checkFixtureMode(browser) {
   await captureAll(page, "waiting");
   await setOutage("submit", false);
   await flows.finish(refused, "Send the same proof again", /^You bought/);
+  await flows.moveAccount(page, await flows.newAccount(page), "Fund", "10");
+  await captureAll(page, "accounts");
   await flows.pick(page, "Send");
   await page.getByRole("radio", { name: "What everyone sees" }).check();
   await captureAll(page, "record");

@@ -15,6 +15,9 @@ const HOP_BYTES = 32;
 const ROOT_BYTES = 32;
 const TREE_KEY = "Tree";
 const REFERENCE_DIVISOR = 10n;
+const BASE_RESERVE = 5_000_000n;
+const ACCOUNT_RESERVES = 2n;
+export const NEW_ACCOUNT_MINIMUM = BASE_RESERVE * ACCOUNT_RESERVES;
 
 const POOL_ERRORS: Record<number, string> = {
   3: "the pool does not list this asset",
@@ -137,8 +140,24 @@ export async function quoteSwap(sold: number, bought: number, amount: bigint): P
   return { output, priceImpact: Math.max(0, 1 - ratio) };
 }
 
+const accountKey = (owner: string): xdr.LedgerKey =>
+  xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId: Keypair.fromPublicKey(owner).xdrPublicKey() }));
+
+export interface AccountState {
+  readonly balance: bigint;
+  readonly reserve: bigint;
+}
+
+export async function accountState(owner: string): Promise<AccountState | undefined> {
+  const { entries } = await onOneServer((ask) => ask((server) => server.getLedgerEntries(accountKey(owner))));
+  const entry = entries[0]?.val;
+  if (entry?.type !== "account") return undefined;
+  const { balance, numSubEntries } = entry.account;
+  return { balance: BigInt(balance), reserve: BASE_RESERVE * (ACCOUNT_RESERVES + BigInt(numSubEntries)) };
+}
+
 async function readAccount(ask: Ask, owner: string): Promise<Account> {
-  const key = xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId: Keypair.fromPublicKey(owner).xdrPublicKey() }));
+  const key = accountKey(owner);
   const { entries } = await ask((server) => server.getLedgerEntries(key));
   const entry = entries[0]?.val;
   if (entry?.type !== "account") throw new NotLanded("This Stellar account does not exist on testnet yet. Fund it with test XLM first.");
@@ -210,3 +229,5 @@ export class Delivery {
 }
 
 export const isStellarAddress = (text: string): boolean => StrKey.isValidEd25519PublicKey(text) || StrKey.isValidContract(text);
+
+export const isUserAccount = (text: string): boolean => StrKey.isValidEd25519PublicKey(text);

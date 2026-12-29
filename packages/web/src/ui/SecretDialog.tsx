@@ -1,39 +1,46 @@
 import { type FormEvent, useState } from "react";
 import { messageOf } from "../errors";
-import type { Session } from "../session";
 import { CopyButton, Problem } from "./common";
 import { Dialog } from "./Dialog";
 
-export function SeedDialog({ session, onClose }: { session: Session; onClose: () => void }) {
+interface SecretDialogProps {
+  readonly title: string;
+  readonly warning: string;
+  readonly action: string;
+  readonly reveal: (passphrase: string) => Promise<string>;
+  readonly onClose: () => void;
+}
+
+export function SecretDialog({ title, warning, action, reveal, onClose }: SecretDialogProps) {
   const [passphrase, setPassphrase] = useState("");
-  const [seed, setSeed] = useState<string>();
+  const [secret, setSecret] = useState<string>();
   const [problem, setProblem] = useState<string>();
-  const reveal = async (event: FormEvent): Promise<void> => {
+  const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
     setProblem(undefined);
     try {
-      setSeed(await session.worker.call("revealSeed", passphrase));
+      setSecret(await reveal(passphrase));
     } catch (error) {
       setProblem(messageOf(error));
     }
   };
   return (
-    <Dialog title="Your seed" onClose={onClose}>
-      {seed ? (
+    <Dialog title={title} onClose={onClose}>
+      {secret ? (
         <div className="stack">
-          <p>Anyone who has this seed can spend everything.</p>
-          <code className="seed-text">{seed}</code>
-          <CopyButton text={seed}>Copy seed</CopyButton>
+          <p>{warning}</p>
+          <code className="seed-text">{secret}</code>
+          <CopyButton text={secret}>Copy</CopyButton>
         </div>
       ) : (
-        <form onSubmit={(event) => void reveal(event)} className="stack">
+        <form onSubmit={(event) => void submit(event)} className="stack">
           <label>
             Passphrase
             <input type="password" autoComplete="current-password" value={passphrase} onChange={({ target }) => setPassphrase(target.value)} />
           </label>
           {problem && <Problem>{problem}</Problem>}
           <button type="submit" className="primary" disabled={!passphrase}>
-            Show seed
+            {action}
           </button>
         </form>
       )}
