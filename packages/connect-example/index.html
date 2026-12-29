@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tacita Connect example</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Tacita Connect example</h1>
+      <p>A separate app that uses Stellar Wallets Kit to ask a Tacita disposable account for signatures.</p>
+      <p class="note">Testnet only. The account is public: anyone can see its payments. An app you connect to learns its address, and using one account in two apps links them.</p>
+
+      <section aria-labelledby="account-heading">
+        <h2 id="account-heading">Account</h2>
+        <button type="button" id="connect">Connect wallet</button>
+        <button type="button" id="disconnect" disabled>Disconnect</button>
+        <output id="account" aria-label="Connected account">Not connected</output>
+      </section>
+
+      <section aria-labelledby="send-heading">
+        <h2 id="send-heading">Send</h2>
+        <label for="destination">Destination address</label>
+        <input id="destination" name="destination" autocomplete="off" spellcheck="false" placeholder="G..." />
+        <label for="amount">Amount in XLM</label>
+        <input id="amount" name="amount" inputmode="decimal" value="1" />
+
+        <h3>Payment</h3>
+        <p>The connected account signs the transaction and pays the network fee.</p>
+        <button type="button" id="pay" disabled>Send XLM payment</button>
+        <output id="payment-result" aria-label="Payment result"></output>
+
+        <h3>Transfer with the fee paid by another account</h3>
+        <p>This page makes a throwaway sponsor account and funds it with friendbot. The connected account only authorizes the transfer. The sponsor pays the fee, and the chain shows both accounts.</p>
+        <button type="button" id="sponsored" disabled>Send sponsored transfer</button>
+        <output id="sponsored-result" aria-label="Sponsored transfer result"></output>
+      </section>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

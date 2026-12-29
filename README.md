@@ -58,7 +58,7 @@ flowchart LR
 
 The administrator can list tokens and exchanges and can pause deposits and swaps. The contract gives them no way to move funds, pause withdrawals or replace the verifier.
 
-More detail: [SPEC.md](SPEC.md), [docs/circuit.md](docs/circuit.md), [docs/contracts.md](docs/contracts.md), [docs/api.md](docs/api.md).
+More detail: [SPEC.md](SPEC.md), [docs/circuit.md](docs/circuit.md), [docs/contracts.md](docs/contracts.md), [docs/api.md](docs/api.md), [docs/connect.md](docs/connect.md).
 
 <!-- BEGIN TESTNET RECORD: the only place with addresses, hashes and per-transaction numbers. Replace as one block after a redeploy. -->
 ## Testnet record

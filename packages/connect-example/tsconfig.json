@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": ["vite/client", "node"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "paths": {
+      "@tacita/connect": ["../connect/src/index.ts"],
+      "@tacita/connect/wallets-kit": ["../connect/src/wallets-kit.ts"],
+      "@creit-tech/stellar-wallets-kit": ["./node_modules/@creit-tech/stellar-wallets-kit/_dist/mod.d.ts"],
+      "@creit-tech/stellar-wallets-kit/*": ["./node_modules/@creit-tech/stellar-wallets-kit/_dist/*/mod.d.ts"],
+      "@stellar/stellar-sdk": ["./node_modules/@stellar/stellar-sdk"]
+    }
+  },
+  "include": ["src", "vite.config.ts"]
+}
