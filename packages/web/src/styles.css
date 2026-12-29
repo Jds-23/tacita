@@ -1217,6 +1217,75 @@ footer strong {
   overflow-wrap: anywhere;
 }
 
+.connect-asker p {
+  margin-top: 6px;
+  font-size: 0.9375rem;
+  overflow-wrap: anywhere;
+}
+
+.connect-asker[data-trust="unverified"] {
+  background: var(--window);
+  color: var(--window-ink);
+}
+
+.connect-asker[data-trust="unverified"] > span {
+  color: var(--window-muted);
+}
+
+.connect-asker:is([data-trust="mismatch"], [data-trust="scam"]) {
+  background: var(--danger-fill);
+  color: var(--danger);
+  box-shadow: inset 0 0 0 2px var(--danger);
+}
+
+.connect-asker:is([data-trust="mismatch"], [data-trust="scam"]) > span {
+  color: inherit;
+}
+
+.connect-asker p strong {
+  display: inline;
+  font-size: inherit;
+}
+
+.connect-claimed {
+  padding: 0 6px;
+  border: 1px dashed currentColor;
+  border-radius: 3px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.connect-asker .connect-warning {
+  font-weight: 650;
+}
+
+.connect-override {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  color: var(--ink);
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.connect-override input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--action);
+}
+
+.connect-howto {
+  display: grid;
+  gap: 6px;
+  padding-left: 1.4em;
+  list-style: decimal;
+}
+
 .connect-wallet-link {
   display: inline-flex;
   align-items: center;

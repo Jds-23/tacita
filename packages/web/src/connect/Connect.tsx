@@ -4,17 +4,19 @@ import type { DisposableAccount } from "../wallet/protocol";
 import { balanceText, useAccountStates } from "../ui/accountStates";
 import { Problem } from "../ui/common";
 import { Decision, Title, WalletLink } from "./parts";
+import type { Trust } from "./source";
 
 const NO_ACCOUNTS: readonly DisposableAccount[] = [];
 
 interface ConnectProps {
+  readonly trust: Trust;
   readonly accounts: readonly DisposableAccount[];
   readonly onReload: () => Promise<void>;
   readonly onConnect: (address: string) => void;
   readonly onDecline: () => void;
 }
 
-export function Connect({ accounts, onReload, onConnect, onDecline }: ConnectProps) {
+export function Connect({ trust, accounts, onReload, onConnect, onDecline }: ConnectProps) {
   const [reloads, setReloads] = useState(0);
   const [chosen, setChosen] = useState<string>();
   const [problem, setProblem] = useState<string>();
@@ -63,7 +65,7 @@ export function Connect({ accounts, onReload, onConnect, onDecline }: ConnectPro
         </button>
       </div>
       {problem && <Problem>{problem}</Problem>}
-      <Decision action="Connect" isBlocked={chosen === undefined} onAccept={() => chosen !== undefined && onConnect(chosen)} onDecline={onDecline} />
+      <Decision action="Connect" trust={trust} isBlocked={chosen === undefined} onAccept={() => chosen !== undefined && onConnect(chosen)} onDecline={onDecline} />
     </section>
   );
 }

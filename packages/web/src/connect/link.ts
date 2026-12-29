@@ -1,4 +1,5 @@
 import { ErrorCode, type Outcome, PROTOCOL, type PopupMessage, type Request } from "../../../connect/src/protocol";
+import type { Asker, RequestSource, SourceState } from "./source";
 import { Store } from "./store";
 
 const MAXIMUM_ID_LENGTH = 128;
@@ -7,16 +8,6 @@ const MAXIMUM_ADDRESS_LENGTH = 128;
 const MAXIMUM_PASSPHRASE_LENGTH = 256;
 const LOCAL_HOSTS: readonly string[] = ["localhost", "127.0.0.1"];
 const ANY_ORIGIN = "*";
-
-export interface OpenRequest {
-  readonly id: string;
-  readonly request: Request;
-}
-
-export interface LinkState {
-  readonly origin: string | undefined;
-  readonly open: OpenRequest | undefined;
-}
 
 type Fields = Readonly<Record<string, unknown>>;
 
@@ -39,43 +30,46 @@ function readRequest(value: unknown): Request | undefined {
   return { kind, xdr, address, networkPassphrase };
 }
 
+export const isFramed = (): boolean => window.parent !== window;
+
+const checkedAsker = (origin: string): Asker => ({ origin, name: undefined, trust: "checked" });
+
 export function findOpener(): Window | undefined {
-  const isFramed = window.parent !== window;
-  return isFramed ? undefined : ((window.opener as Window | null) ?? undefined);
+  return isFramed() ? undefined : ((window.opener as Window | null) ?? undefined);
 }
 
-export class Link extends Store<LinkState> {
+export class Link extends Store<SourceState> implements RequestSource {
   readonly #opener: Window;
   #lastAnswer: { readonly id: string; readonly outcome: Outcome } | undefined;
 
   constructor(opener: Window) {
-    super({ origin: undefined, open: undefined });
+    super({ asker: undefined, open: undefined });
     this.#opener = opener;
     window.addEventListener("message", (event) => this.#receive(event));
     this.#opener.postMessage({ protocol: PROTOCOL, type: "ready" } satisfies PopupMessage, ANY_ORIGIN);
   }
 
   answer(id: string, outcome: Outcome): void {
-    const { origin, open } = this.state();
+    const { asker, open } = this.state();
     if (open?.id !== id) return;
     this.#lastAnswer = { id, outcome };
     this.#post(id, outcome);
-    this.set({ origin, open: undefined });
+    this.set({ asker, open: undefined });
   }
 
   #receive({ source, origin, data }: MessageEvent<unknown>): void {
     if (source !== this.#opener || !isAllowedOrigin(origin)) return;
     if (!isRecord(data) || data.protocol !== PROTOCOL || data.type !== "request" || !isText(data.id, MAXIMUM_ID_LENGTH)) return;
-    const { origin: pinned, open } = this.state();
-    if (pinned !== undefined && pinned !== origin) return;
+    const { asker = checkedAsker(origin), open } = this.state();
+    if (asker.origin !== origin) return;
     const { id } = data;
     if (id === open?.id) return;
-    if (pinned === undefined) this.set({ origin, open });
+    if (!this.state().asker) this.set({ asker, open });
     if (id === this.#lastAnswer?.id) return this.#post(id, this.#lastAnswer.outcome);
     const request = readRequest(data.request);
     if (!request) return this.#refuse(id, ErrorCode.invalid, "The request is malformed.");
     if (open) return this.#refuse(id, ErrorCode.internal, "Another request is still open in the wallet window.");
-    this.set({ origin, open: { id, request } });
+    this.set({ asker, open: { id, request } });
   }
 
   #refuse(id: string, code: ErrorCode, message: string): void {
@@ -83,8 +77,8 @@ export class Link extends Store<LinkState> {
   }
 
   #post(id: string, outcome: Outcome): void {
-    const { origin } = this.state();
-    if (origin === undefined) throw new Error("no app is linked to this window");
-    this.#opener.postMessage({ protocol: PROTOCOL, type: "answer", id, outcome } satisfies PopupMessage, origin);
+    const { asker } = this.state();
+    if (!asker) throw new Error("no app is linked to this window");
+    this.#opener.postMessage({ protocol: PROTOCOL, type: "answer", id, outcome } satisfies PopupMessage, asker.origin);
   }
 }
