@@ -5,6 +5,7 @@ testnet-output
 .worktrees/
 packages/prover-web/src/wasm/
 packages/prover-web/dist/
+packages/connect/dist/
 node_modules/
 .services/
 packages/web/src/wasm/
