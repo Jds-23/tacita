@@ -6,7 +6,7 @@ mod pay;
 mod policy;
 
 use std::error::Error;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -15,9 +15,11 @@ use api::ErrorCode;
 use api::faucet::{FAUCET_PATH, FaucetRequest, FaucetResponse, FaucetStatus};
 use axum::body::Body;
 use axum::extract::{ConnectInfo, State};
+use axum::http::HeaderMap;
 use axum::routing::get;
 use axum::{Json, Router};
 use services::account::Account;
+use services::client::ClientAddress;
 use services::deployment::Deployment;
 use services::limits::{DAY, MINUTE, RateLimit};
 use services::rpc::Rpc;
@@ -40,37 +42,41 @@ const NATIVE_DECIMALS: u32 = 7;
 const MAXIMUM_REQUEST_BYTES: usize = 1 << 10;
 
 struct Shared {
+    client_address: ClientAddress,
     faucet: Arc<Faucet>,
     requests: RateLimit,
 }
 
 impl Shared {
-    fn admit(&self, client: SocketAddr) -> Result<(), Refusal> {
-        let is_admitted = self.requests.admit(client.ip());
-        is_admitted.then_some(()).ok_or(Refusal(ErrorCode::RateLimited))
+    fn admit(&self, peer: SocketAddr, headers: &HeaderMap) -> Result<IpAddr, Refusal> {
+        let client = self.client_address.of(peer, headers);
+        let is_admitted = self.requests.admit(client);
+        is_admitted.then_some(client).ok_or(Refusal(ErrorCode::RateLimited))
     }
 }
 
 async fn status(
     State(shared): State<Arc<Shared>>,
-    ConnectInfo(client): ConnectInfo<SocketAddr>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
 ) -> Result<Json<FaucetStatus>, Refusal> {
-    shared.admit(client)?;
+    shared.admit(peer, &headers)?;
     Ok(Json(shared.faucet.status()?))
 }
 
 async fn give(
     State(shared): State<Arc<Shared>>,
-    ConnectInfo(client): ConnectInfo<SocketAddr>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     body: Body,
 ) -> Result<Json<FaucetResponse>, Refusal> {
-    shared.admit(client)?;
+    let client = shared.admit(peer, &headers)?;
     let request: FaucetRequest = read_json(body, MAXIMUM_REQUEST_BYTES).await?;
     if request.asset != shared.faucet.asset {
         return Err(ErrorCode::UnsupportedAsset.into());
     }
     let _ = decode_digest(&request.inner.0).map_err(|_| Refusal(ErrorCode::MalformedRequest))?;
-    let transaction = shared.faucet.give(request.inner, client.ip()).await?;
+    let transaction = shared.faucet.give(request.inner, client).await?;
     Ok(Json(FaucetResponse { transaction }))
 }
 
@@ -87,6 +93,7 @@ fn load_account(path: &Path) -> Result<Account, Box<dyn Error>> {
 }
 
 async fn run() -> Result<(), Box<dyn Error>> {
+    let client_address = ClientAddress::from_environment()?;
     let deployment = Deployment::load(&PathBuf::from(setting("TACITA_DEPLOYMENT", DEFAULT_DEPLOYMENT)))?;
     let policy = Policy::load(&PathBuf::from(setting("TACITA_FAUCET_POLICY", DEFAULT_POLICY)))?;
     let listen: SocketAddr = setting("TACITA_FAUCET_LISTEN", DEFAULT_LISTEN).parse()?;
@@ -120,6 +127,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let resumed = faucet.resume()?;
     services::log!(SERVICE, "resumed {resumed} unfinished deposits");
     let shared = Arc::new(Shared {
+        client_address,
         requests: RateLimit::new(faucet.policy.requests_per_minute, MINUTE),
         faucet: Arc::clone(&faucet),
     });

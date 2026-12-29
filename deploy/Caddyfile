@@ -47,6 +47,7 @@
 (service) {
 	reverse_proxy {args[0]} {
 		header_up -X-Forwarded-For
+		header_up X-Real-IP {remote_host}
 		header_down -Via
 		transport http {
 			dial_timeout 5s

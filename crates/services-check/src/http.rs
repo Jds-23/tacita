@@ -43,9 +43,16 @@ impl Reply {
 }
 
 pub async fn request(method: Method, url: &str, body: Option<String>) -> Reply {
+    request_as(method, url, body, &[]).await
+}
+
+pub async fn request_as(method: Method, url: &str, body: Option<String>, named: &[&str]) -> Reply {
     let mut request = Client::new()
         .request(method, url)
         .header("origin", "https://wallet.example");
+    for address in named {
+        request = request.header("x-real-ip", *address);
+    }
     if let Some(body) = body {
         request = request.header("content-type", "application/json").body(body);
     }
@@ -58,6 +65,10 @@ pub async fn request(method: Method, url: &str, body: Option<String>) -> Reply {
     answers.push_str(&text);
     answers.push('\n');
     Reply { status, text }
+}
+
+pub async fn post_as(service: &str, path: &str, body: impl Into<String>, named: &[&str]) -> Reply {
+    request_as(Method::POST, &format!("{service}{path}"), Some(body.into()), named).await
 }
 
 pub async fn get<T: DeserializeOwned>(service: &str, path: &str) -> Result<T, ErrorCode> {

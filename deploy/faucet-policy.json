@@ -1,10 +1,10 @@
 {
   "requests_per_minute": {
-    "client": 300,
+    "client": 60,
     "total": 300
   },
   "deposits_per_day": {
-    "client": 300,
+    "client": 10,
     "total": 300
   },
   "waiting": 16,

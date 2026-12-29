@@ -3,6 +3,7 @@
 pub mod account;
 pub mod call;
 pub mod chain;
+pub mod client;
 pub mod deployment;
 pub mod event;
 pub mod limits;

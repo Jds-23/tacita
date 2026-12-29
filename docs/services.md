@@ -29,9 +29,10 @@ At startup the relayer sends one transaction from its own account when channel a
 | `TACITA_FAUCET_POLICY` | `scripts/faucet-policy.json` |
 | `TACITA_FAUCET_SECRET_FILE` | `.services/faucet.secret` |
 | `TACITA_FAUCET_JOURNAL` | `.services/deposits-<pool address>.sqlite` |
+| `TACITA_CLIENT_ADDRESS` | `peer`; or `x-real-ip` behind a trusted proxy |
 | `TACITA_FRIENDBOT_URL` | `https://friendbot.stellar.org` |
 
-No service speaks TLS. Behind a proxy, limit clients in the proxy: the relayer and the faucet see only the proxy's address.
+No service speaks TLS. Behind a proxy the relayer and the faucet see only the proxy's address, so all visitors would share one client limit. Set `TACITA_CLIENT_ADDRESS=x-real-ip` to use the address in the `X-Real-IP` header instead. Do this only when the proxy overwrites that header and nothing else can reach the services, because anyone who can set it can avoid the limits. Without exactly one valid address in the header, the proxy's address counts. Addresses are kept only in memory, as a keyed hash of the IPv4 address or the IPv6 /64 network.
 
 ## RPC servers
 

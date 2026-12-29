@@ -52,6 +52,7 @@ services:
     command: ["bash", "/app/deploy/start-relayer"]
     environment:
       TACITA_DEPLOYMENT: /app/deployments/testnet.json
+      TACITA_CLIENT_ADDRESS: x-real-ip
       TACITA_RELAYER_LISTEN: 0.0.0.0:8702
       TACITA_RELAYER_POLICY: /app/deploy/relayer-policy.json
       TACITA_RELAYER_SECRET_FILE: /data/relayer.secret
@@ -83,6 +84,7 @@ services:
         TACITA_FAUCET_JOURNAL="/data/deposits-$$pool.sqlite" exec /usr/local/bin/faucet
     environment:
       TACITA_DEPLOYMENT: /app/deployments/testnet.json
+      TACITA_CLIENT_ADDRESS: x-real-ip
       TACITA_FAUCET_LISTEN: 0.0.0.0:8703
       TACITA_FAUCET_POLICY: /app/deploy/faucet-policy.json
       TACITA_FAUCET_SECRET_FILE: /data/faucet.secret

@@ -21,9 +21,11 @@ use api::encoding::Amount;
 use api::relayer::{QUOTE_PATH, QuoteRequest, QuoteResponse, SUBMIT_PATH, SubmitRequest, SubmitResponse};
 use axum::body::Body;
 use axum::extract::{ConnectInfo, State};
+use axum::http::HeaderMap;
 use axum::routing::post;
 use axum::{Json, Router};
 use services::account::Account;
+use services::client::ClientAddress;
 use services::deployment::Deployment;
 use services::limits::{MINUTE, RateLimit};
 use services::rpc::Rpc;
@@ -54,6 +56,7 @@ const LEDGER_FAILURES: u32 = 12;
 const FUNDING_PERIOD: Duration = Duration::from_secs(60);
 
 struct Shared {
+    client_address: ClientAddress,
     relayer: Arc<Relayer>,
     quotes: RateLimit,
     submissions: RateLimit,
@@ -64,10 +67,11 @@ type Answer<T> = Result<Json<T>, Refusal>;
 
 async fn quote(
     State(shared): State<Arc<Shared>>,
-    ConnectInfo(client): ConnectInfo<SocketAddr>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     body: Body,
 ) -> Answer<QuoteResponse> {
-    if !shared.quotes.admit(client.ip()) {
+    if !shared.quotes.admit(shared.client_address.of(peer, &headers)) {
         return Err(ErrorCode::RateLimited.into());
     }
     let request: QuoteRequest = read_json(body, MAXIMUM_QUOTE_BYTES).await?;
@@ -94,10 +98,11 @@ async fn quote(
 
 async fn submit(
     State(shared): State<Arc<Shared>>,
-    ConnectInfo(client): ConnectInfo<SocketAddr>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     body: Body,
 ) -> Answer<SubmitResponse> {
-    if !shared.submissions.admit(client.ip()) {
+    if !shared.submissions.admit(shared.client_address.of(peer, &headers)) {
         return Err(ErrorCode::RateLimited.into());
     }
     let _permit = shared
@@ -166,6 +171,7 @@ fn load_account() -> Result<Account, Box<dyn Error>> {
 }
 
 async fn run() -> Result<(), Box<dyn Error>> {
+    let client_address = ClientAddress::from_environment()?;
     let account = load_account()?;
     let deployment = Deployment::load(&PathBuf::from(setting("TACITA_DEPLOYMENT", DEFAULT_DEPLOYMENT)))?;
     let policy = Policy::load(&PathBuf::from(setting("TACITA_RELAYER_POLICY", DEFAULT_POLICY)))?;
@@ -199,6 +205,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     services::log!(SERVICE, "resumed {resumed} unfinished calls");
     let policy = &relayer.rules.policy;
     let shared = Arc::new(Shared {
+        client_address,
         quotes: RateLimit::new(policy.quotes_per_minute, MINUTE),
         submissions: RateLimit::new(policy.submissions_per_minute, MINUTE),
         requests: Semaphore::new(CONCURRENT_REQUESTS),

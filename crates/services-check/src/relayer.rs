@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use services::xdr::{OperationBody, ScVal, SorobanAuthorizedFunction, SorobanCredentials};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use crate::http::{post, quote, request, submit};
+use crate::http::{post, post_as, quote, request, submit};
 use crate::ledger::{Authorization, Closed};
 use crate::process::Service;
 use crate::world::{
@@ -38,6 +38,7 @@ pub struct Setup {
     sponsor_file: PathBuf,
     journal_file: PathBuf,
     pub policy: Value,
+    client_address: &'static str,
 }
 
 fn test_policy() -> Value {
@@ -66,6 +67,7 @@ impl Setup {
             journal_file: file("journal.sqlite"),
             key,
             policy,
+            client_address: "peer",
         };
         std::fs::write(&setup.secret_file, setup.key.secret()).expect("secret file");
         setup.set_mode(PRIVATE_MODE);
@@ -83,6 +85,7 @@ impl Setup {
         let environment = [
             ("TACITA_DEPLOYMENT", site.deployment.display().to_string()),
             ("TACITA_RPC_URL", site.rpc_url()),
+            ("TACITA_CLIENT_ADDRESS", self.client_address.to_owned()),
             ("TACITA_RELAYER_LISTEN", "127.0.0.1:0".to_owned()),
             ("TACITA_RELAYER_POLICY", self.policy_file.display().to_string()),
             ("TACITA_RELAYER_SECRET_FILE", self.secret_file.display().to_string()),
@@ -1002,7 +1005,58 @@ pub async fn check_trouble(site: &Site) {
     check_restarts(site, &setup, service).await;
 }
 
+async fn check_clients(site: &Site) {
+    let limited = Err(ErrorCode::RateLimited);
+    let mut setup = Setup::new(site, "clients", |policy| {
+        for limit in ["quotes_per_minute", "submissions_per_minute"] {
+            policy[limit] = json!({ "client": 1, "total": 100 });
+        }
+    })
+    .await;
+    let ask = async |service: &Service, path: &str, named: &[&str]| {
+        let body = r#"{"operation":"transfer"}"#;
+        let answer = post_as(&service.url, path, body, named).await.answer::<Value>();
+        answer.map(|_| ())
+    };
+    setup.client_address = "x-real-ip";
+    let service = setup.start(site).await;
+    for (path, admitted) in [(QUOTE_PATH, Ok(())), (SUBMIT_PATH, Err(ErrorCode::MalformedRequest))] {
+        for client in ["203.0.113.7", "198.51.100.9"] {
+            assert_eq!(ask(&service, path, &[client]).await, admitted, "{client}");
+            assert_eq!(ask(&service, path, &[client]).await, limited, "{client}");
+        }
+        assert_eq!(ask(&service, path, &[]).await, admitted);
+        let unnamed: [&[&str]; 4] = [
+            &[],
+            &["unknown"],
+            &["192.0.2.1, 192.0.2.2"],
+            &["192.0.2.1", "192.0.2.2"],
+        ];
+        for named in unnamed {
+            assert_eq!(ask(&service, path, named).await, limited, "{named:?}");
+        }
+    }
+    service.kill().await;
+
+    setup.client_address = "peer";
+    let service = setup.start(site).await;
+    assert_eq!(ask(&service, QUOTE_PATH, &["203.0.113.7"]).await, Ok(()));
+    assert_eq!(
+        ask(&service, QUOTE_PATH, &["198.51.100.9"]).await,
+        limited,
+        "an untrusted header was believed"
+    );
+    service.kill().await;
+
+    setup.client_address = "x-forwarded-for";
+    match setup.try_start(site).await {
+        Ok(_) => panic!("the relayer started with an unknown client address setting"),
+        Err(error) => assert!(error.contains("TACITA_CLIENT_ADDRESS"), "{error}"),
+    }
+}
+
 pub async fn check_limits(site: &Site) {
+    check_clients(site).await;
     site.deposit(XLM, NOTE).await;
     let setup = Setup::new(site, "sponsor", |policy| {
         policy["sponsored_stroops_per_day"] = json!(2_500_000);

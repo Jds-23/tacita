@@ -9,7 +9,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use services::xdr::{AccountId, ScAddress, ScVal};
 
-use crate::http::{get, post};
+use crate::http::{get, post, post_as};
 use crate::process::Service;
 use crate::relayer::{check_transport, closed_count, closed_since, sent, slow_request, wait_closed, wait_sent};
 use crate::world::{Site, TOKEN, XLM, binary, random_digest, secret};
@@ -31,6 +31,7 @@ pub struct Setup {
     policy_file: PathBuf,
     journal_file: PathBuf,
     policy: Value,
+    client_address: &'static str,
 }
 
 impl Setup {
@@ -45,6 +46,7 @@ impl Setup {
             policy_file: file("policy.json"),
             journal_file: file("journal.sqlite"),
             policy,
+            client_address: "peer",
         };
         setup.write_policy(&setup.policy);
         setup
@@ -59,6 +61,7 @@ impl Setup {
             ("TACITA_DEPLOYMENT", site.deployment.display().to_string()),
             ("TACITA_RPC_URL", site.rpc_url()),
             ("TACITA_FRIENDBOT_URL", site.friendbot_url()),
+            ("TACITA_CLIENT_ADDRESS", self.client_address.to_owned()),
             ("TACITA_FAUCET_LISTEN", "127.0.0.1:0".to_owned()),
             ("TACITA_FAUCET_POLICY", self.policy_file.display().to_string()),
             ("TACITA_FAUCET_SECRET_FILE", self.secret_file.display().to_string()),
@@ -500,6 +503,30 @@ async fn check_limits(site: &Site) {
     service.kill().await;
 }
 
+async fn check_clients(site: &Site) {
+    let mut setup = Setup::new(site, "clients", |policy| {
+        policy["deposits_per_day"] = json!({ "client": 1, "total": 100 });
+    });
+    setup.client_address = "x-real-ip";
+    let service = setup.start(site).await;
+    let ask_as = async |named: &[&str]| {
+        let count = closed_count(site).await;
+        let reply = post_as(&service.url, FAUCET_PATH, body(&random_digest()), named).await;
+        let answer = reply.answer::<FaucetResponse>().map(|_| ());
+        if answer.is_ok() {
+            wait_closed(site, count + 1).await;
+        }
+        answer
+    };
+    for client in ["203.0.113.7", "198.51.100.9", "2001:db8:1::1"] {
+        assert_eq!(ask_as(&[client]).await, Ok(()), "{client}");
+        assert_eq!(ask_as(&[client]).await, Err(ErrorCode::RateLimited), "{client}");
+    }
+    assert_eq!(ask_as(&["2001:db8:1::2"]).await, Err(ErrorCode::RateLimited));
+    assert!(!service.log().contains("203.0.113.7"));
+    service.kill().await;
+}
+
 pub async fn check(site: &Site) {
     check_startup(site).await;
     let setup = Setup::new(site, "faucet", |_| {});
@@ -511,4 +538,5 @@ pub async fn check(site: &Site) {
     check_balance(site, &service).await;
     assert!(service.terminate().await.success());
     check_limits(site).await;
+    check_clients(site).await;
 }
