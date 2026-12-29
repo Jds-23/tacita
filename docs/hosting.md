@@ -173,7 +173,7 @@ Outgoing traffic costs $0.09 per GB after the first 100 GB a month, which the wh
 ## Known limits
 
 - One server, no standby. If it stops, the site is down.
-- The services see only the proxy's address, so all visitors share the per-client limits. One busy visitor can use up the faucet or the relayer for everyone.
+- Each visitor has their own limits, counted by IPv4 address or IPv6 /64 network. Caddy passes the address to the services, which keep it only in memory, as a keyed hash. People behind one shared address share its limits, and someone with many addresses can still reach the totals for everyone.
 - The server has little memory and does not burst beyond its CPU credits.
 - No monitoring or alerts apart from the budget and the traffic alarm.
 - Keys and journals are not backed up.
