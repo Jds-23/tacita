@@ -254,7 +254,7 @@ Private pools, private swaps and hash-based proofs on Stellar all existed before
 
 | Project | What it already does | What we did not find in it |
 |---|---|---|
-| [Gloam on Stellar](https://github.com/gloamlabs/gloam-stellar) | **A post-quantum private payment pool on Stellar testnet, before ours.** It also hides amounts, and one proof can pay 25 people. A private payment takes two transactions | A swap on Stellar. [Gloam](https://github.com/gloamlabs/gloam) has private-swap code for other chains |
+| [Gloam on Stellar](https://github.com/gloamlabs/gloam-stellar) | **A post-quantum private payment pool on Stellar testnet, before ours.** It also hides amounts, and one proof can pay 25 people. A private payment takes two transactions | A swap on Stellar. Its docs say [private swaps are live](https://www.gloam.trade/docs/private-swaps) on six other networks, including Base and Ethereum |
 | [Wisp](https://docs-wisp.veru.fi) | Private swaps on Soroswap, in two transactions, plus vaults and lending, on Stellar testnet | Proofs without elliptic curves |
 | [ZKELLA](https://github.com/ZKELLA-org/zkella), [Noni](https://github.com/shalizius/noni), [ozky](https://github.com/xavio2495/ozky) | Private swaps on Stellar | Proofs without elliptic curves |
 | [Vineland](https://github.com/Galmanus/vineland-sdk) | Hash-based proofs checked on Stellar, to show group membership without naming the member | A pool that holds and swaps tokens |
