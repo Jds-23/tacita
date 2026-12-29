@@ -6,14 +6,13 @@ import type { RemoteSource, RemoteState } from "./source";
 import { Store } from "./store";
 
 const PAIR_LIMIT = 30_000;
+const FAILED_CODE = -32000;
 const REJECTED: RpcError = { code: 5000, message: "User rejected." };
 const ALREADY_LINKED: RpcError = { code: 5000, message: "The wallet window is already linked to an app." };
 const BUSY: RpcError = { code: -32002, message: "Another request is still open in the wallet." };
 const UNSUPPORTED: RpcError = { code: 5101, message: "The wallet did not approve this method on this network." };
-const MALFORMED: RpcError = { code: -32602, message: "The request is malformed." };
+const MALFORMED: RpcError = { code: FAILED_CODE, message: "The request is malformed." };
 const UNSUPPORTED_PROPOSAL_CODE = 5100;
-const INVALID_CODE = -32602;
-const INTERNAL_CODE = -32603;
 
 const TURNED_OFF = "WalletConnect is turned off in this copy of the wallet.";
 const NOT_LOADED = "WalletConnect could not be loaded. Check your internet connection and try again.";
@@ -45,8 +44,7 @@ interface SessionRequest {
 const idle = (problem?: string): RemoteState => ({ asker: undefined, open: undefined, phase: { kind: "idle", problem } });
 
 function toRpcError({ code, message }: Failure): RpcError {
-  if (code === ErrorCode.declined) return REJECTED;
-  return { code: code === ErrorCode.invalid ? INVALID_CODE : INTERNAL_CODE, message };
+  return code === ErrorCode.declined ? REJECTED : { code: FAILED_CODE, message };
 }
 
 class Remote extends Store<RemoteState> implements RemoteSource {
