@@ -3,8 +3,9 @@ import type { SignRequest } from "../../../connect/src/protocol";
 import type { DisposableAccount } from "../wallet/protocol";
 import type { ContractCall, Detail, Review, Step } from "./api";
 import { Problem } from "../ui/common";
-import { Decision, Title, readable } from "./parts";
+import { Decision, type Place, Title, readable } from "./parts";
 import type { Signer } from "./signer";
+import type { Trust } from "./source";
 
 const TITLES: Record<SignRequest["kind"], string> = { transaction: "Sign a transaction", authEntry: "Sign an authorization" };
 const EFFECTS: Record<SignRequest["kind"], string> = {
@@ -71,6 +72,8 @@ function dangerSummary(steps: readonly Step[]): string | undefined {
 }
 
 interface SignProps {
+  readonly place: Place;
+  readonly trust: Trust;
   readonly signer: Signer;
   readonly request: SignRequest;
   readonly accounts: readonly DisposableAccount[];
@@ -80,7 +83,7 @@ interface SignProps {
   readonly onDecline: () => void;
 }
 
-export function Sign({ signer, request, accounts, connected, onSigned, onFailed, onDecline }: SignProps) {
+export function Sign({ place, trust, signer, request, accounts, connected, onSigned, onFailed, onDecline }: SignProps) {
   const [review, setReview] = useState<Review>();
   const [isSigning, setIsSigning] = useState(false);
   useEffect(() => {
@@ -123,7 +126,7 @@ export function Sign({ signer, request, accounts, connected, onSigned, onFailed,
       {!account && <Problem>This account is not in this wallet, so you can only decline. The app is not told why.</Problem>}
       {account && review.address !== connected && (
         <p className="connect-note" role="note">
-          This window has not connected this account to this app since it was opened. Check that it is the account you use there.
+          This {place} has not connected this account to this app since it was opened. Check that it is the account you use there.
         </p>
       )}
       <Details details={review.details} />
@@ -133,7 +136,7 @@ export function Sign({ signer, request, accounts, connected, onSigned, onFailed,
         ))}
       </ol>
       {warning && <p className="problem">{warning}</p>}
-      <Decision action={isSigning ? "Signing…" : "Approve"} isBlocked={isSigning || !account} onAccept={approve} onDecline={onDecline} />
+      <Decision action={isSigning ? "Signing…" : "Approve"} trust={trust} isBlocked={isSigning || !account} onAccept={approve} onDecline={onDecline} />
     </section>
   );
 }
