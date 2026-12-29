@@ -37,10 +37,10 @@ jobs:
       ready: ${{ steps.settings.outputs.ready }}
       commit: ${{ steps.commit.outputs.commit }}
     steps:
-      - name: Check the repository variables
+      - name: Check the repository settings
         id: settings
         env:
-          HAS_AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN != '' }}
+          HAS_AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN != '' }}
           HAS_AWS_REGION: ${{ vars.AWS_REGION != '' }}
           HAS_AWS_INSTANCE_ID: ${{ vars.AWS_INSTANCE_ID != '' }}
           HAS_SITE_HOST: ${{ vars.SITE_HOST != '' }}
@@ -51,7 +51,7 @@ jobs:
             [ "${!present}" = true ] || missing="$missing $name"
           done
           if [ -n "$missing" ]; then
-            message="Deploy skipped, these repository variables are not set:$missing"
+            message="Deploy skipped, these repository secrets or variables are not set:$missing"
             echo "::notice title=Deploy skipped::$message"
             echo "$message" >>"$GITHUB_STEP_SUMMARY"
             echo "ready=false" >>"$GITHUB_OUTPUT"
@@ -103,7 +103,7 @@ jobs:
         id: aws
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
           mask-aws-account-id: true
 
@@ -142,6 +142,9 @@ jobs:
       - name: Build and push the image
         if: steps.image.outputs.missing == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        env:
+          DOCKER_BUILD_SUMMARY: "false"
+          DOCKER_BUILD_RECORD_UPLOAD: "false"
         with:
           context: .
           target: ${{ matrix.target }}
@@ -164,7 +167,7 @@ jobs:
       - name: Get AWS credentials
         uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
           mask-aws-account-id: true
 
