@@ -24,7 +24,7 @@ const REFUSALS: Record<Refusal, string> = {
   simulation_failed: "the network would reject the transaction, for example because the price moved below your minimum",
   rate_limited: "too many requests, wait a moment",
   out_of_range: "it has not indexed that far yet",
-  unavailable: "it is not available right now",
+  unavailable: "not available right now",
 };
 
 export class Unreachable extends Error {
@@ -43,7 +43,7 @@ export class Refused extends Error {
     readonly service: ServiceName,
     readonly code: Refusal,
   ) {
-    super(`The ${service} refused: ${REFUSALS[code]}.`);
+    super(code === "unavailable" ? `The ${service} is ${REFUSALS[code]}.` : `The ${service} refused: ${REFUSALS[code]}.`);
   }
 }
 

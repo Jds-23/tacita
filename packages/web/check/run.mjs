@@ -187,7 +187,7 @@ async function checkProduction(browser) {
   await setOutage("relayer", true);
   await flows.amount(alice, "1");
   await alice.getByRole("button", { name: "Review", exact: true }).click();
-  await alice.getByText("The relayer refused: it is not available right now.").waitFor();
+  await alice.getByText("The relayer is not available right now.").waitFor();
   await alice.getByRole("button", { name: "Close" }).click();
   await setOutage("relayer", false);
   report("an unavailable relayer is reported");
@@ -326,7 +326,7 @@ async function checkFaucet(browser) {
   await button.waitFor();
   await setOutage("faucet", true);
   await button.click();
-  await page.getByText("The faucet refused: it is not available right now.").waitFor();
+  await page.getByText("The faucet is not available right now.").waitFor();
   await setOutage("faucet", false);
   await page.getByRole("button", { name: "Close" }).click();
   report("the faucet's limit and outage are explained, and a second deposit works");

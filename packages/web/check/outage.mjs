@@ -203,7 +203,7 @@ async function checkFaucet({ openPage, servers, setOutage, report }) {
   const received = dialog.getByRole("heading", { name: "Received 100 XLM" });
   await setOutage("faucet", true);
   await flows.createWallet(page);
-  await page.getByText("The faucet refused: it is not available right now.").waitFor();
+  await page.getByText("The faucet is not available right now.").waitFor();
   await setOutage("faucet", false);
   await button.waitFor();
   await flows.useFaucet(page);
