@@ -95,7 +95,16 @@ The app can replace the page in the window it opened. Check the address bar befo
 
 ## Connect with WalletConnect
 
-An app that already offers WalletConnect on `stellar:testnet` needs no change and no kit of ours. This was built for apps such as Blend's testnet site.
+An app that already offers WalletConnect on `stellar:testnet` needs no change and no kit of ours. On 30 December 2026 we tried it with [Blend's testnet site](https://testnet.blend.capital), which is not ours and was not changed: a disposable account got 20 XLM from a private balance, supplied 5 XLM, withdrew it, and the rest went back to the private balance.
+
+| Step | Transaction |
+|---|---|
+| Fund the account | [`fac2f82b`](https://stellar.expert/explorer/testnet/tx/fac2f82bb70ea47f51e17e844f7d42ade7d79eaf5b33d67526e7fc611eea8758) |
+| Supply 5 XLM on Blend | [`b8077310`](https://stellar.expert/explorer/testnet/tx/b807731058179fd12cb4efa90f263232d6f8a46ca6d60271bae8b84957324fcb) |
+| Withdraw from Blend | [`1365eea7`](https://stellar.expert/explorer/testnet/tx/1365eea7633484ad6e5757b1ba023f1ea8822e25e471f1cf23a600b905174c64) |
+| Shield back | [`6534fb6d`](https://stellar.expert/explorer/testnet/tx/6534fb6df1957b973b682e25cbdef08111c7fb1446673d4f3f4321b310feac0f) |
+
+On Blend's site, wait a few seconds before you open the wallet list, or WalletConnect is still marked "Install". Reloading its page can drop the connection.
 
 1. In the app, choose WalletConnect and copy the link.
 2. In Tacita, open Accounts and press "Connect to an app". `connect.html` opens in its own tab.
@@ -112,11 +121,11 @@ Keep the tab open. Sessions are kept only in memory, so Lock, the idle lock, clo
 
 Sign-and-submit and message signing are not supported. The app must send a signed transaction to the network itself.
 
-One tab serves one app. A request expires after about five minutes.
+One tab serves one app. A request expires after at most five minutes.
 
-The name the app shows is its own claim. Tacita shows whether WalletConnect could confirm the app's web address. Check it before you approve.
+The name the app shows is its own claim. Tacita shows whether WalletConnect saw the link come from the app's web address. That does not protect you from a page that passes on a link from the real app, so only paste a link you copied in the app yourself.
 
-The app learns one address, the one you pick, with that account's public balance and history, and the signatures you approve. Messages between the app and Tacita are encrypted and pass through the WalletConnect relay. The relay sees your IP address, the timing of messages and the project id.
+The app learns one address, the one you pick, with that account's public balance and history, and the signatures you approve. Messages between the app and Tacita are encrypted and pass through the WalletConnect relay. The relay sees your IP address, your browser and system, the wallet's web address, the timing of messages and the project id. It gets a new client id for each connection, but it can link connections made from one IP address. The page also asks `verify.walletconnect.org` for the key that checks where a link came from.
 
 The WalletConnect SDK is pinned to 2.21.8, the last release under Apache-2.0. That version no longer gets updates.
 
