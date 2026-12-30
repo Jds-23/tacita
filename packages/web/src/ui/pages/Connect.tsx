@@ -12,7 +12,8 @@ import { shorten } from "../../disclosure";
 import { messageOf } from "../../errors";
 import type { Intent } from "../../operation";
 import type { Snapshot } from "../../wallet/protocol";
-import { isPresent, useAccountStates } from "../accountStates";
+import { spendable, useAccountStates } from "../accountStates";
+import { FIRST_FUNDING } from "../accounts/funding";
 import { ExplorerLink, Problem } from "../common";
 import { AmountCard, amountProblem } from "../flow/AmountCard";
 import { Tile } from "../flow/Choices";
@@ -20,8 +21,6 @@ import { hrefOf } from "../route";
 import { type PageProps, availableOf, pendingOf } from "./page";
 import "../../styles/flow.css";
 
-const FIRST_FUNDING = 5n * 10n ** BigInt(nativeAsset.decimals);
-const FEE_ALLOWANCE = 10n ** BigInt(nativeAsset.decimals - 1);
 const PANEL_LEVEL = 2;
 
 const nameOf = ({ accounts }: Snapshot, address: string): string => {
@@ -162,7 +161,7 @@ interface ShieldBackProps {
 function ShieldBack({ parted: { address, origin, reason }, snapshot, onReview, onClose }: ShieldBackProps) {
   const [account] = useState(() => [{ index: 0, address }]);
   const state = useAccountStates(account, snapshot.ledger)[address];
-  const free = isPresent(state) ? state.balance - state.reserve - FEE_ALLOWANCE : 0n;
+  const free = spendable(state) ?? 0n;
   return (
     <section className="connect-request stack" aria-label="After the connection">
       <Title level={PANEL_LEVEL}>{readable(origin)} is not connected</Title>
