@@ -11,6 +11,7 @@ const LOCAL_RELAYER = "http://127.0.0.1:8702";
 const LOCAL_INDEXER = "http://127.0.0.1:8701";
 const LOCAL_FAUCET = "http://127.0.0.1:8703";
 const FIXTURE_MODE = "fixture";
+const FIXTURE_PORT = 8799;
 const PAGES = ["index.html", "connect.html"];
 const WALLETCONNECT_ID = "9270e0a0c9a384a30c40c5b404b50f89";
 const WALLETCONNECT_RELAY = "wss://relay.walletconnect.org";
@@ -23,6 +24,7 @@ const indexerUrl = process.env.WEB_INDEXER_URL ?? LOCAL_INDEXER;
 const faucetUrl = process.env.WEB_FAUCET_URL ?? LOCAL_FAUCET;
 const walletConnectId = process.env.WEB_WALLETCONNECT_ID ?? WALLETCONNECT_ID;
 const walletConnectRelay = process.env.WEB_WALLETCONNECT_RELAY ?? WALLETCONNECT_RELAY;
+const fixtureUrl = `http://127.0.0.1:${process.env.FIXTURE_PORT ?? FIXTURE_PORT}`;
 
 const isLoopback = ["127.0.0.1", "localhost"].includes(new URL(walletConnectRelay).hostname);
 if (!walletConnectRelay.startsWith("wss://") && !isLoopback) throw new Error("the WalletConnect relay needs a wss address");
@@ -72,12 +74,14 @@ export default defineConfig(({ command, mode }) => {
   if (deployment.network_passphrase !== TESTNET_PASSPHRASE) throw new Error("this prototype only runs on testnet");
   const isBuild = command === "build";
   if (isBuild && mode !== "production") throw new Error("only production mode can be built");
+  const isFixture = !isBuild && mode === FIXTURE_MODE;
   return {
     base: "./",
     input: PAGES,
     plugins: [react(), page(isBuild)],
     define: {
-      __FIXTURE__: JSON.stringify(!isBuild && mode === FIXTURE_MODE),
+      __FIXTURE__: JSON.stringify(isFixture),
+      __FIXTURE_URL__: JSON.stringify(isFixture ? fixtureUrl : ""),
       __TEST_RUN__: JSON.stringify({
         swap: testRunTransaction("swap"),
         tampered: testRunTransaction("submitted swap with a substituted bought note"),

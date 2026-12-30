@@ -9,7 +9,7 @@ export interface Asset {
 }
 
 const NATIVE_CODE = "XLM";
-const FIXTURE_URL = "http://127.0.0.1:8799";
+const FIXTURE_URL = __FIXTURE_URL__;
 const EXPLORER_URL = "https://stellar.expert/explorer/testnet";
 
 export const isFixture = __FIXTURE__;
