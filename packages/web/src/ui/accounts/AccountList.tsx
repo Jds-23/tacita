@@ -5,12 +5,10 @@ import { shorten } from "../../disclosure";
 import type { DisposableAccount, Snapshot } from "../../wallet/protocol";
 import { type Known, balanceText, isPresent, useAccountStates } from "../accountStates";
 import { Problem } from "../common";
-import { LinkIcon } from "../icons";
 import { availableOf } from "../pages/page";
 import { hrefOf } from "../route";
 import { ADDRESS_LENGTH, NEW_DETAIL, accountName, detailOf, statusText } from "./names";
 
-const CONNECT_PAGE = "./connect.html";
 const IS_EXACT = false;
 
 const isWithoutBalance = (state: Known): boolean => state === "missing" || (isPresent(state) && state.balance === 0n);
@@ -116,10 +114,8 @@ export function AccountList({ snapshot, isCurrent, isUnknownDetail }: AccountLis
       )}
       {hasWalletConnect && accounts.length > 0 && (
         <div>
-          <a className="connect-wallet-link" href={CONNECT_PAGE} target="_blank" rel="noreferrer noopener">
+          <a className="connect-wallet-link" href={hrefOf("connect")}>
             Connect to an app
-            <LinkIcon />
-            <span className="visually-hidden">, opens a new tab</span>
           </a>
           <p className="hint">Use an account in another Stellar app, through WalletConnect.</p>
         </div>
