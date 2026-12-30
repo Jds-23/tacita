@@ -246,6 +246,24 @@ We last ran this on 25 December 2026, for the deployment above.
 - The network allows 580M CPU instructions per ledger, so we expect at most two swaps per ledger. We have not tried it.
 - If you lose your seed, your notes are lost.
 
+## Post-quantum plan
+
+Tacita is not fully quantum-safe today. The private pool is built from post-quantum parts. The Stellar accounts around it are not.
+
+| Part | Today | Plan |
+|---|---|---|
+| Spending from the pool | Hash-based proofs, no elliptic curve | Raise the security margin, see step 3 |
+| Encrypted notes | ML-KEM-768 and X25519 together | Keep both |
+| Public account | Ed25519 key | Step 1 |
+| Disposable accounts | Ed25519 keys | Step 2 |
+| Stellar network | Ed25519 | [Stellar's own plan](https://stellar.org/blog/foundation-news/stellars-quantum-preparedness-update) |
+
+1. **Public account.** Make it a contract account that needs an ML-DSA-65 and an Ed25519 signature, both from the same seed. Stellar contracts can already check ML-DSA ([CAP-87](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0087.md)). The pool contract already takes contract addresses. Still to build: one contract per user, a way to pay its network fees, and signing in the wallet.
+2. **Disposable accounts.** They stay ordinary `G…` accounts, because apps send transactions from them and a contract account cannot do that. Stellar plans post-quantum signers for these accounts in the first quarter of 2027. We will add an ML-DSA key then, and retire the old one.
+3. **Stronger proofs.** The quantum estimate is about 50 to 57 bits. We want about 100. We expect that such a proof does not fit in one transaction today, so it needs a smaller proof, a check split over two transactions, or higher network limits. The verifier cannot be replaced, so this means a new pool, and users move their funds.
+
+None of these steps is built into Tacita yet. Each needs a security review first.
+
 ## What is new, and what is not
 
 To our knowledge, this is the first private swap on Stellar whose pool proofs use no elliptic curve. We checked public sources on 27 December 2026. Hackathon entries that are not public could not be checked.
