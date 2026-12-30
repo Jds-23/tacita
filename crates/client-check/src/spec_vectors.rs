@@ -1,7 +1,7 @@
 use api::encoding::{Amount, Hex32, HexBytes, decode_hex_array, encode_hex};
 use api::pool::{Order, Spend, SpendCall};
 use client::context::{StellarAddress, keccak};
-use client::keys::{AccountRoot, Keys, Seed, ViewingKey};
+use client::keys::{AccountRoot, Keys, PublicAccount, Seed, ViewingKey};
 use client::note::commit;
 use client::tree::Tree;
 use serde_json::Value;
@@ -10,6 +10,8 @@ use spec::note::{self, decode_digest, encode_digest};
 
 use crate::pool::{ADAPTER, RELAYER, context};
 
+const PUBLIC_ACCOUNT_SECRET: &str =
+    "e437587dee20c329c90e7bc3ae7b0d10ac080b5ecfacc4096b0e91db69e08299";
 const ACCOUNT_SECRETS: [&str; 2] = [
     "8e294df0ed00c30292bfca2361022aeb3dca0a51b61a7461f5802abba94afc66",
     "54da65f139c36d95b11f4ab34928f950c2bcb8f5116c59395250182d5f677e78",
@@ -155,6 +157,9 @@ fn accounts() {
         root.secret(0),
         AccountRoot::derive(&Seed::new([8; 32]), &network).secret(0)
     );
+    let public = PublicAccount::derive(&seed, &network);
+    assert_eq!(encode_hex(public.secret().expose()), PUBLIC_ACCOUNT_SECRET);
+    assert_ne!(public, PublicAccount::derive(&seed, &[2; 32]));
 }
 
 fn keys() {
