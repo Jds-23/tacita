@@ -1,16 +1,15 @@
 import { type FormEvent, useState } from "react";
-import { AmountError, describe, parseAmount, plainUnits } from "../amount";
-import { hasWalletConnect, nativeAsset } from "../config";
-import { disclose, shorten } from "../disclosure";
-import { messageOf } from "../errors";
-import type { Intent } from "../operation";
-import type { Session } from "../session";
-import type { Snapshot } from "../wallet/protocol";
-import { type Known, balanceText, isPresent, useAccountStates } from "./accountStates";
-import { CopyButton, ExplorerLink, Problem } from "./common";
-import { Envelope } from "./Envelope";
-import { LinkIcon } from "./icons";
-import { SecretDialog } from "./SecretDialog";
+import { AmountError, describe, parseAmount, plainUnits } from "../../amount";
+import { hasWalletConnect, nativeAsset } from "../../config";
+import { disclose, shorten } from "../../disclosure";
+import { messageOf } from "../../errors";
+import type { Intent } from "../../operation";
+import { type Known, balanceText, isPresent, useAccountStates } from "../accountStates";
+import { CopyButton, ExplorerLink, Problem } from "../common";
+import { Envelope } from "../Envelope";
+import { LinkIcon } from "../icons";
+import { SecretDialog } from "../SecretDialog";
+import { type PageProps, availableOf } from "./page";
 
 const ADDRESS_LENGTH = 8;
 const CONNECT_PAGE = "./connect.html";
@@ -58,19 +57,13 @@ function problemOf({ mode, amount }: Choice, sealed: bigint, state: Known): stri
   }
 }
 
-interface AccountsProps {
-  readonly session: Session;
-  readonly snapshot: Snapshot;
-  readonly onReview: (intent: Intent) => void;
-}
-
-export function Accounts({ session, snapshot, onReview }: AccountsProps) {
+export function Accounts({ session, snapshot, onReview }: PageProps) {
   const { accounts } = snapshot;
   const states = useAccountStates(accounts, snapshot.ledger);
   const [choice, setChoice] = useState<Choice>();
   const [problem, setProblem] = useState<string>();
   const [exported, setExported] = useState<string>();
-  const sealed = BigInt(snapshot.balances.find(({ asset }) => asset === nativeAsset.id)?.available ?? "0");
+  const sealed = availableOf(snapshot, nativeAsset.id);
   const choose = (mode: Mode, address: string): void => {
     setProblem(undefined);
     setChoice({ mode, address, amount: "" });
@@ -96,7 +89,7 @@ export function Accounts({ session, snapshot, onReview }: AccountsProps) {
   const most = choice?.mode === "shield" ? spendable(states[choice.address]) : sealed;
   const shown = choice ?? { mode: "fund", address: "", amount: "" };
   return (
-    <>
+    <div className="work">
       <section className="sheet stack" aria-label="Disposable accounts">
         <p>
           A normal Stellar account with no link to you on chain. Fund it from your sealed balance, use it anywhere on Stellar, then shield what is left. <strong>The account itself is public.</strong>
@@ -194,6 +187,6 @@ export function Accounts({ session, snapshot, onReview }: AccountsProps) {
           onClose={() => setExported(undefined)}
         />
       )}
-    </>
+    </div>
   );
 }

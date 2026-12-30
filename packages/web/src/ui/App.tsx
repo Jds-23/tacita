@@ -6,7 +6,7 @@ import { Desk } from "./Desk";
 import { SealIcon, ThemeIcon } from "./icons";
 import { Landing } from "./Landing";
 import { UnlockWallet } from "./Onboarding";
-import { usePage } from "./route";
+import { useRoute } from "./route";
 import { Notices, toggleTheme } from "./Settings";
 import { Shell } from "./Shell";
 
@@ -45,7 +45,7 @@ function Entrance({ session, state }: { session: Session; state: ClosedState }) 
 
 export function App({ session }: { session: Session }) {
   const state = useSyncExternalStore(session.subscribe, session.state);
-  const page = usePage();
+  const route = useRoute();
   useEffect(() => {
     const touch = (): void => session.touch();
     for (const name of ACTIVITY_EVENTS) window.addEventListener(name, touch, { passive: true });
@@ -61,8 +61,8 @@ export function App({ session }: { session: Session }) {
         </p>
       )}
       {state.phase === "open" ? (
-        <Shell session={session} snapshot={state.snapshot} sync={state.sync} page={page}>
-          <Desk session={session} snapshot={state.snapshot} page={page} isCurrent={state.sync.kind !== "failed" && state.sync.kind !== "reconnecting"} />
+        <Shell session={session} snapshot={state.snapshot} sync={state.sync} page={route.page}>
+          <Desk session={session} snapshot={state.snapshot} route={route} isCurrent={state.sync.kind !== "failed" && state.sync.kind !== "reconnecting"} />
         </Shell>
       ) : (
         <>

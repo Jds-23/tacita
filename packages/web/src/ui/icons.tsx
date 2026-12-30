@@ -142,3 +142,15 @@ export const MenuIcon = () => (
     <path d="M3 5.5h14M3 10h14M3 14.5h14" />
   </Icon>
 );
+
+export const BackIcon = () => (
+  <Icon>
+    <path d="M12.5 4 6.5 10l6 6" />
+  </Icon>
+);
+
+export const ChevronIcon = () => (
+  <Icon>
+    <path d="M7.5 4l6 6-6 6" />
+  </Icon>
+);

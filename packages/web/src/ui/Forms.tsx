@@ -66,14 +66,14 @@ function AmountField({ draft, available, change, label }: Omit<FormProps, "sessi
   );
 }
 
-type QuoteState =
+export type QuoteState =
   | { readonly kind: "none" }
   | { readonly kind: "loading" }
   | { readonly kind: "reconnecting" }
   | { readonly kind: "ready"; readonly quote: PriceQuote }
   | { readonly kind: "failed"; readonly message: string };
 
-function useQuote(draft: Draft): QuoteState {
+export function useQuote(draft: Draft): QuoteState {
   const [state, setState] = useState<QuoteState>({ kind: "none" });
   const units = draftUnits(draft);
   useEffect(() => {
@@ -103,7 +103,7 @@ function useQuote(draft: Draft): QuoteState {
   return state;
 }
 
-function QuoteLines({ state, draft }: { state: QuoteState; draft: Draft }) {
+export function QuoteLines({ state, draft }: { state: QuoteState; draft: Draft }) {
   if (state.kind === "none") return <p className="quote-empty">Enter an amount to see the Soroswap price.</p>;
   if (state.kind === "loading") return <p className="quote-empty">Asking Soroswap for a price…</p>;
   if (state.kind === "reconnecting") return <p className="quote-empty">{RECONNECTING}. The price follows.</p>;
@@ -213,7 +213,7 @@ export function SendForm({ draft, available, session, change }: FormProps) {
   );
 }
 
-function AccountPicker({ account, change }: { account: string; change: FormProps["change"] }) {
+export function AccountPicker({ account, change }: { account: string; change: (changes: { account: string }) => void }) {
   const [problem, setProblem] = useState<unknown>();
   const [isBusy, setIsBusy] = useState(false);
   const connect = async (): Promise<void> => {
