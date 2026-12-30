@@ -3,7 +3,9 @@ import { paymentToPool, poolDeposit } from "../chain/deposit";
 import { network } from "../config";
 import type { Accounts, DepositCall } from "../wasm/client_wasm.js";
 
-const MAXIMUM_FEE = 50_000_000;
+const MAXIMUM_FEE = 20_000_000;
+const LONGEST_VALIDITY_SECONDS = 300;
+const MILLISECONDS = 1_000;
 
 function invoked({ body }: xdr.Operation): xdr.InvokeContractArgs {
   if (body.type === "invokeHostFunction" && body.invokeHostFunctionOp.hostFunction.type === "hostFunctionTypeInvokeContract") {
@@ -35,6 +37,10 @@ function isPlannedDeposit(envelope: xdr.TransactionEnvelope, owner: string, call
   );
 }
 
+function expiresSoon(validUntil: number): boolean {
+  return validUntil > 0 && validUntil <= Date.now() / MILLISECONDS + LONGEST_VALIDITY_SECONDS;
+}
+
 export class PublicAccount {
   readonly #keypair: Keypair;
 
@@ -55,6 +61,9 @@ export class PublicAccount {
       throw new Error("the transaction is not the deposit you reviewed, nothing was signed");
     }
     const transaction = TransactionBuilder.fromXDR(envelope, network.passphrase);
+    if (!("timeBounds" in transaction) || !expiresSoon(Number(transaction.timeBounds?.maxTime ?? 0))) {
+      throw new Error("the deposit stays valid for too long, nothing was signed");
+    }
     transaction.sign(this.#keypair);
     return transaction.toXDR();
   }

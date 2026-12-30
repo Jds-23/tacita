@@ -202,4 +202,4 @@ export function settleDisclosure(disclosure: Disclosure, ledger: number, bought:
   return { ...disclosure, visible: disclosure.visible.map(settled) };
 }
 
-export const SERVICE_NOTICE = `The ${hasFaucet ? "faucet, " : ""}relayer, indexer and Stellar RPC server also see your network address and when you connect. The RPC server sees the amounts you ask prices for.`;
+export const SERVICE_NOTICE = `The ${hasFaucet ? "faucet, " : ""}relayer, indexer and Stellar RPC server also see your network address and when you connect. The RPC server sees the amounts you ask prices for and the accounts you look up, so it can link them.`;
