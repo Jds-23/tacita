@@ -1,5 +1,5 @@
 import type { SignRequest } from "../../../connect/src/protocol";
-import type { Asker, Trust } from "./source";
+import type { Trust } from "./source";
 
 export const CHAIN = "stellar:testnet";
 
@@ -32,7 +32,8 @@ interface Permissions {
 }
 
 export interface Proposal {
-  readonly asker: Asker;
+  readonly origin: string;
+  readonly name: string | undefined;
   readonly methods: readonly string[];
   readonly expiry: unknown;
 }
@@ -91,19 +92,7 @@ function readName(value: unknown): string | undefined {
   return [...visible].slice(0, MAXIMUM_NAME_LENGTH).join("") || undefined;
 }
 
-function readVerification(context: unknown): { readonly trust: Trust; readonly origin: string | undefined } {
-  const verified = isRecord(context) && isRecord(context.verified) ? context.verified : {};
-  const origin = readOrigin(verified.origin);
-  if (verified.isScam === true) return { trust: "scam", origin };
-  if (verified.validation === "INVALID") return { trust: "mismatch", origin };
-  if (verified.validation === "VALID" && origin !== undefined) return { trust: "verified", origin };
-  return { trust: "unverified", origin: undefined };
-}
-
-export const worstTrust = (known: Trust, context: unknown): Trust => {
-  const { trust } = readVerification(context);
-  return TRUST_ORDER.indexOf(trust) > TRUST_ORDER.indexOf(known) ? trust : known;
-};
+export const worstTrust = (known: Trust, trust: Trust): Trust => (TRUST_ORDER.indexOf(trust) > TRUST_ORDER.indexOf(known) ? trust : known);
 
 export function readLink(text: string, now: number): Reading<string> {
   const link = text.trim();
@@ -119,7 +108,7 @@ export function readLink(text: string, now: number): Reading<string> {
   return { value: link };
 }
 
-export function readProposal(parameters: unknown, context: unknown): Reading<Proposal> {
+export function readProposal(parameters: unknown): Reading<Proposal> {
   if (!isRecord(parameters) || !isRecord(parameters.proposer) || !isRecord(parameters.proposer.metadata)) return { problem: UNREADABLE_PROPOSAL };
   const required = readNamespaces(parameters.requiredNamespaces);
   const optional = readNamespaces(parameters.optionalNamespaces);
@@ -131,10 +120,10 @@ export function readProposal(parameters: unknown, context: unknown): Reading<Pro
   const { name, url } = parameters.proposer.metadata;
   const claimed = readOrigin(url);
   if (claimed === undefined) return { problem: "The app did not give a valid https address, so this wallet cannot show who is asking." };
-  const { trust, origin } = readVerification(context);
   return {
     value: {
-      asker: { origin: trust === "verified" && origin !== undefined ? origin : claimed, name: readName(name), trust },
+      origin: claimed,
+      name: readName(name),
       methods: METHODS.filter((method) => offered.includes(method)),
       expiry: parameters.expiryTimestamp,
     },

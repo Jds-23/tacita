@@ -15,6 +15,11 @@ export interface Identity {
   readonly icon: string;
 }
 
+export interface Carried {
+  readonly token: string;
+  readonly messageId: string;
+}
+
 export type Namespaces = Record<string, { chains: string[]; accounts: string[]; methods: string[]; events: string[] }>;
 
 export type RelayCommand =
@@ -30,8 +35,10 @@ type PlainKind = "reached" | "unreachable" | "approved" | "unapproved" | "undeli
 export type RelayEvent =
   | { readonly kind: PlainKind }
   | { readonly kind: "expired"; readonly id: number }
-  | { readonly kind: "proposal"; readonly id: number; readonly parameters: unknown; readonly context: unknown }
-  | { readonly kind: "request"; readonly id: number; readonly topic: string; readonly parameters: unknown; readonly context: unknown };
+  | { readonly kind: "proposal"; readonly id: number; readonly parameters: unknown; readonly attestation: unknown }
+  | { readonly kind: "request"; readonly id: number; readonly topic: string; readonly parameters: unknown; readonly attestation: unknown };
+
+export type LiveEvent = Exclude<RelayEvent, { readonly kind: "closed" }> | { readonly kind: Exclude<PlainKind, "closed"> };
 
 const PLAIN_KINDS: ReadonlySet<unknown> = new Set<PlainKind>(["reached", "unreachable", "approved", "unapproved", "undelivered", "over", "closed"]);
 
@@ -39,11 +46,11 @@ const isPlain = (kind: unknown): kind is PlainKind => PLAIN_KINDS.has(kind);
 
 export function readRelayEvent(value: unknown): RelayEvent | undefined {
   if (typeof value !== "object" || value === null) return undefined;
-  const { kind, id, topic, parameters, context } = value as Readonly<Record<string, unknown>>;
+  const { kind, id, topic, parameters, attestation } = value as Readonly<Record<string, unknown>>;
   if (isPlain(kind)) return { kind };
   if (typeof id !== "number" || !Number.isSafeInteger(id)) return undefined;
   if (kind === "expired") return { kind, id };
-  if (kind === "proposal") return { kind, id, parameters, context };
+  if (kind === "proposal") return { kind, id, parameters, attestation };
   if (kind !== "request" || typeof topic !== "string" || topic.length > MAXIMUM_TOPIC_LENGTH) return undefined;
-  return { kind, id, topic, parameters, context };
+  return { kind, id, topic, parameters, attestation };
 }

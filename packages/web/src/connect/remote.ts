@@ -1,10 +1,11 @@
 import { ErrorCode, type Failure, type Outcome, type Request, type SignRequest } from "../../../connect/src/protocol";
 import { hasWalletConnect, network } from "../config";
-import type { RelayEvent, RpcError } from "./relay-channel";
+import type { LiveEvent, RpcError } from "./relay-channel";
 import { RelayClient } from "./relay-client";
 import { CHAIN, readCall, readExpiry, readLink, readProposal, readSignRequest, worstTrust } from "./remote-input";
 import type { RemoteSource, RemoteState } from "./source";
 import { Store } from "./store";
+import { verifyOrigin } from "./verification";
 
 const PAIR_LIMIT = 30_000;
 const FAILED_CODE = -32000;
@@ -32,14 +33,15 @@ interface Line {
   proposal: { readonly id: number; readonly methods: readonly string[] } | undefined;
   address: string | undefined;
   topic: string | undefined;
+  checking: number | undefined;
   expiry: number;
   timer: number | undefined;
 }
 
-type ProposalEvent = Extract<RelayEvent, { readonly kind: "proposal" }>;
-type RequestEvent = Extract<RelayEvent, { readonly kind: "request" }>;
+type ProposalEvent = Extract<LiveEvent, { readonly kind: "proposal" }>;
+type RequestEvent = Extract<LiveEvent, { readonly kind: "request" }>;
 
-const idle = (problem?: string): RemoteState => ({ asker: undefined, open: undefined, phase: { kind: "idle", problem } });
+const idle = (problem?: string, isLate = false): RemoteState => ({ asker: undefined, open: undefined, phase: { kind: "idle", problem, isLate } });
 
 function toRpcError({ code, message }: Failure): RpcError {
   return code === ErrorCode.declined ? REJECTED : { code: FAILED_CODE, message };
@@ -58,7 +60,7 @@ class Remote extends Store<RemoteState> implements RemoteSource {
     const link = readLink(uri, Date.now());
     if ("problem" in link) return this.set(idle(link.problem));
     await new Promise<void>((settle) => {
-      const line: Line = { settle, relay: undefined, isReached: false, proposal: undefined, address: undefined, topic: undefined, expiry: 0, timer: undefined };
+      const line: Line = { settle, relay: undefined, isReached: false, proposal: undefined, address: undefined, topic: undefined, checking: undefined, expiry: 0, timer: undefined };
       this.#line = line;
       this.set({ ...idle(), phase: { kind: "pairing" } });
       line.timer = window.setTimeout(() => this.#leave(line, idle(line.isReached ? NO_PROPOSAL : NO_RELAY)), PAIR_LIMIT);
@@ -92,17 +94,18 @@ class Remote extends Store<RemoteState> implements RemoteSource {
     }
   }
 
-  #receive(line: Line, event: RelayEvent): void {
+  #receive(line: Line, event: LiveEvent): void {
     if (this.#line !== line) return;
     switch (event.kind) {
       case "reached":
         line.isReached = true;
         return;
       case "proposal":
-        return this.#propose(line, event);
+        return void this.#propose(line, event);
       case "request":
-        return this.#request(line, event);
+        return void this.#request(line, event);
       case "expired":
+        if (line.checking === event.id) line.checking = undefined;
         return this.#expire(line, String(event.id));
       case "approved":
         if (line.address !== undefined) this.set({ ...this.state(), phase: { kind: "linked" } });
@@ -115,26 +118,26 @@ class Remote extends Store<RemoteState> implements RemoteSource {
         return this.#end(line, SESSION_OVER);
       case "unreachable":
         return line.address === undefined ? this.#leave(line, idle(NO_RELAY)) : this.#end(line, BROKEN);
-      case "closed":
-        return;
     }
   }
 
-  #propose(line: Line, { id, parameters, context }: ProposalEvent): void {
+  async #propose(line: Line, { id, parameters, attestation }: ProposalEvent): Promise<void> {
     if (line.proposal) return line.relay?.send({ kind: "reject", id, error: ALREADY_LINKED });
-    const proposal = readProposal(parameters, context);
+    const proposal = readProposal(parameters);
     if ("problem" in proposal) {
       line.proposal = { id, methods: [] };
       return this.#leave(line, idle(proposal.problem), { code: UNSUPPORTED_PROPOSAL_CODE, message: proposal.problem });
     }
-    const { asker, methods, expiry } = proposal.value;
+    const { origin, name, methods, expiry } = proposal.value;
     line.proposal = { id, methods };
-    this.set({ ...this.state(), asker });
+    const trust = await verifyOrigin(attestation, origin);
+    if (this.#line !== line) return;
+    this.set({ ...this.state(), asker: { origin, name, trust } });
     this.#open(line, id, { kind: "connect" }, readExpiry(expiry, Date.now()));
     line.settle();
   }
 
-  #request(line: Line, { id, topic, parameters, context }: RequestEvent): void {
+  async #request(line: Line, { id, topic, parameters, attestation }: RequestEvent): Promise<void> {
     const refuse = (error: RpcError): void => line.relay?.send({ kind: "refuse", topic, id, error });
     const { address, proposal } = line;
     const call = readCall(parameters);
@@ -142,17 +145,29 @@ class Remote extends Store<RemoteState> implements RemoteSource {
     if (line.topic !== undefined && line.topic !== topic) return refuse(UNSUPPORTED);
     const { chainId, method, input, expiry: deadline } = call;
     if (address === undefined || chainId !== CHAIN || !proposal?.methods.includes(method)) return refuse(UNSUPPORTED);
-    const { asker, open } = this.state();
-    if (open?.id === String(id)) return;
-    if (asker) this.set({ ...this.state(), asker: { ...asker, trust: worstTrust(asker.trust, context) } });
-    if (open) return refuse(BUSY);
+    const { open } = this.state();
+    if (open?.id === String(id) || line.checking === id) return;
+    const judging = this.#judge(line, attestation);
+    if (open || line.checking !== undefined) return refuse(BUSY);
     const signRequest = readSignRequest(method, input, address, network.passphrase);
     if (!signRequest) return refuse(MALFORMED);
     const now = Date.now();
     const expiry = readExpiry(deadline, now);
     if (expiry <= now) return;
     line.topic = topic;
-    this.#open(line, id, signRequest, expiry);
+    line.checking = id;
+    await judging;
+    if (this.#line !== line || line.checking !== id) return;
+    line.checking = undefined;
+    if (expiry > Date.now()) this.#open(line, id, signRequest, expiry);
+  }
+
+  async #judge(line: Line, attestation: unknown): Promise<void> {
+    const claimed = this.state().asker?.origin;
+    if (claimed === undefined) return;
+    const trust = await verifyOrigin(attestation, claimed);
+    const { asker } = this.state();
+    if (this.#line === line && asker) this.set({ ...this.state(), asker: { ...asker, trust: worstTrust(asker.trust, trust) } });
   }
 
   #open(line: Line, id: number, request: Request, expiry: number): void {
@@ -170,7 +185,7 @@ class Remote extends Store<RemoteState> implements RemoteSource {
   #expire(line: Line, id: string): void {
     const { open } = this.state();
     if (this.#line !== line || open?.id !== id) return;
-    if (open.request.kind === "connect") this.#leave(line, idle(PROPOSAL_EXPIRED));
+    if (open.request.kind === "connect") this.#leave(line, idle(PROPOSAL_EXPIRED, true));
     else this.#drop(line);
   }
 

@@ -1,4 +1,4 @@
-import { Relay } from "./relay";
+import { Relay, carriedBy } from "./relay";
 import type { Identity, RelayCommand, RelayEvent } from "./relay-channel";
 
 interface WorkerScope {
@@ -17,9 +17,9 @@ async function start(identity: Identity): Promise<Relay> {
   const relay = await Relay.open(identity, undelivered);
   const { client } = relay;
   client.core.relayer.on("relayer_connect", () => tell({ kind: "reached" }));
-  client.on("session_proposal", ({ id, params, verifyContext }) => tell({ kind: "proposal", id, parameters: params, context: verifyContext }));
+  client.on("session_proposal", ({ id, params, verifyContext }) => tell({ kind: "proposal", id, parameters: params, attestation: carriedBy(verifyContext) }));
   client.on("session_request", ({ id, topic, params, verifyContext }) => {
-    if (relay.ownsSession(topic)) tell({ kind: "request", id, topic, parameters: params, context: verifyContext });
+    if (relay.ownsSession(topic)) tell({ kind: "request", id, topic, parameters: params, attestation: carriedBy(verifyContext) });
   });
   client.on("session_request_expire", ({ id }) => tell({ kind: "expired", id }));
   client.on("session_delete", () => tell({ kind: "over" }));

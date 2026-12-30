@@ -1,5 +1,5 @@
 import workerUrl from "./relay-worker.ts?worker&url";
-import { type RelayCommand, type RelayEvent, type Refusal, readRelayEvent } from "./relay-channel";
+import { type LiveEvent, type RelayCommand, type Refusal, readRelayEvent } from "./relay-channel";
 
 const CLOSE_LIMIT = 10_000;
 const SCRIPT_TYPE = "text/javascript";
@@ -22,13 +22,13 @@ async function isolatedScript(): Promise<string> {
 
 export class RelayClient {
   readonly #worker: Worker;
-  #listener: ((event: RelayEvent) => void) | undefined;
+  #listener: ((event: LiveEvent) => void) | undefined;
 
-  static async open(listener: (event: RelayEvent) => void): Promise<RelayClient> {
+  static async open(listener: (event: LiveEvent) => void): Promise<RelayClient> {
     return new RelayClient(new Worker(await isolatedScript(), { type: "module" }), listener);
   }
 
-  private constructor(worker: Worker, listener: (event: RelayEvent) => void) {
+  private constructor(worker: Worker, listener: (event: LiveEvent) => void) {
     this.#worker = worker;
     this.#listener = listener;
     worker.onmessage = ({ data }: MessageEvent<unknown>) => this.#receive(data);
@@ -47,7 +47,7 @@ export class RelayClient {
 
   #receive(data: unknown): void {
     const event = readRelayEvent(data);
-    if (event?.kind === "closed") return this.#worker.terminate();
-    this.#listener?.(event ?? { kind: "unreachable" });
+    if (event?.kind === "closed") this.#worker.terminate();
+    this.#listener?.(!event || event.kind === "closed" ? { kind: "unreachable" } : event);
   }
 }

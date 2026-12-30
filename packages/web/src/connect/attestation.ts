@@ -7,6 +7,7 @@ export interface PublicKey {
 }
 
 export interface Attestation {
+  readonly id: string;
   readonly origin: string;
   readonly isScam: boolean | null;
   readonly isVerified: boolean;
@@ -28,7 +29,7 @@ export async function readAttestation(token: string, { publicKey: { crv, kty, x,
   const key = await crypto.subtle.importKey("jwk", point, ALGORITHM, false, ["verify"]);
   const isSigned = await crypto.subtle.verify(SIGNATURE, key, fromBase64Url(signature), new TextEncoder().encode(`${header}.${payload}`));
   if (!isSigned) throw new Error("the attestation has a wrong signature");
-  const { exp, origin, isScam, isVerified } = JSON.parse(new TextDecoder().decode(fromBase64Url(payload))) as Claims;
+  const { exp, id, origin, isScam, isVerified } = JSON.parse(new TextDecoder().decode(fromBase64Url(payload))) as Claims;
   if (!(exp * 1_000 > Date.now())) throw new Error("the attestation has expired");
-  return { origin, isScam, isVerified: isVerified || isScam === true };
+  return { id, origin, isScam, isVerified: isVerified || isScam === true };
 }

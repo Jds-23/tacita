@@ -8,6 +8,7 @@ interface Published {
   readonly message: string;
   readonly tag: number;
   readonly publishedAt: number;
+  readonly attestation: unknown;
 }
 
 interface Call {
@@ -29,8 +30,8 @@ function deliver(socket: Socket, data: Published): void {
   socket.send(JSON.stringify({ id: Date.now() * 1_000 + nextId++, jsonrpc: "2.0", method: "irn_subscription", params }));
 }
 
-function publish(sender: Socket, topic: unknown, message: unknown, tag: unknown): true {
-  const data = { topic: String(topic), message: String(message), tag: Number(tag), publishedAt: Date.now() };
+function publish(sender: Socket, topic: unknown, message: unknown, tag: unknown, attestation?: unknown): true {
+  const data = { topic: String(topic), message: String(message), tag: Number(tag), publishedAt: Date.now(), attestation };
   kept.push(data);
   for (const socket of sockets) if (socket !== sender && socket.data.has(data.topic)) deliver(socket, data);
   return true;
@@ -46,7 +47,7 @@ function subscribe(socket: Socket, topic: string): string {
 function answer(socket: Socket, method: string, params: Record<string, unknown>): unknown {
   switch (method) {
     case "irn_publish":
-      return publish(socket, params.topic, params.message, params.tag);
+      return publish(socket, params.topic, params.message, params.tag, params.attestation);
     case "irn_subscribe":
       return subscribe(socket, String(params.topic));
     case "irn_batchSubscribe":
@@ -57,7 +58,7 @@ function answer(socket: Socket, method: string, params: Record<string, unknown>)
       return { messages: [], hasMore: false };
     case "wc_proposeSession":
       subscribe(socket, String(params.pairingTopic));
-      return publish(socket, params.pairingTopic, params.sessionProposal, Tag.propose);
+      return publish(socket, params.pairingTopic, params.sessionProposal, Tag.propose, params.attestation);
     case "wc_approveSession":
       subscribe(socket, String(params.sessionTopic));
       publish(socket, params.pairingTopic, params.sessionProposalResponse, Tag.proposeAnswer);

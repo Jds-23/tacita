@@ -1,12 +1,10 @@
 import { SignClient } from "@walletconnect/sign-client";
 import { walletConnectId, walletConnectRelay } from "../config";
 import { PRODUCT_NAME } from "../product";
-import { type Attestation, type PublicKey, readAttestation } from "./attestation";
-import type { Identity, Refusal, RpcError } from "./relay-channel";
+import type { Carried, Identity, Refusal, RpcError } from "./relay-channel";
 
 const SEND_LIMIT = 30_000;
 const FAREWELL_LIMIT = 8_000;
-const VERIFY_LIMIT = 8_000;
 const DISCONNECTED: RpcError = { code: 6000, message: "User disconnected." };
 
 export type Client = Awaited<ReturnType<typeof SignClient.init>>;
@@ -35,9 +33,17 @@ class Memory {
   }
 }
 
-interface AttestationReader {
-  validateAttestation: (token: string, key: PublicKey) => Promise<Attestation>;
+interface CarriedResult {
+  readonly origin: string;
+  readonly isScam: Carried;
+  readonly isVerified: boolean;
 }
+
+interface TokenCarrier {
+  resolve: (message: { readonly attestationId?: string; readonly encryptedId?: string }) => Promise<CarriedResult | undefined>;
+}
+
+export const carriedBy = ({ verified }: { readonly verified: { readonly isScam?: unknown } }): unknown => verified.isScam;
 
 const ignore = (): void => undefined;
 
@@ -77,7 +83,7 @@ export class Relay {
     this.client = client;
     this.#onUndelivered = onUndelivered;
     this.#watchDelivery();
-    this.#boundVerification();
+    this.#carryAttestations();
   }
 
   ownsSession(topic: string): boolean {
@@ -114,10 +120,8 @@ export class Relay {
     };
   }
 
-  #boundVerification(): void {
-    const { verify } = this.client.core;
-    (verify as unknown as AttestationReader).validateAttestation = readAttestation;
-    const resolve = verify.resolve.bind(verify);
-    verify.resolve = (parameters) => within(resolve({ ...parameters, hash: "" }), VERIFY_LIMIT);
+  #carryAttestations(): void {
+    (this.client.core.verify as unknown as TokenCarrier).resolve = async ({ attestationId, encryptedId }) =>
+      attestationId && encryptedId ? { origin: "", isScam: { token: attestationId, messageId: encryptedId }, isVerified: false } : undefined;
   }
 }

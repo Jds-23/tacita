@@ -25,7 +25,7 @@ export interface RequestSource<State extends SourceState = SourceState> {
 }
 
 export type RemotePhase =
-  | { readonly kind: "idle"; readonly problem: string | undefined }
+  | { readonly kind: "idle"; readonly problem: string | undefined; readonly isLate: boolean }
   | { readonly kind: "pairing" }
   | { readonly kind: "linked" }
   | { readonly kind: "ended"; readonly reason: string };

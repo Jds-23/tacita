@@ -4,14 +4,16 @@ import type { Session } from "../session";
 import type { SigningApi } from "./api";
 import { DECLINED, failureOf } from "./outcomes";
 import { Borrower, InvalidRequest } from "./signer";
-import type { OpenRequest, RemoteSource, RemoteState } from "./source";
+import type { OpenRequest, RemotePhase, RemoteSource, RemoteState } from "./source";
 import { Store } from "./store";
 
 const MAXIMUM_HISTORY = 50;
 const LOCKED = "The wallet was locked.";
+const NOTHING_SIGNED = "Nothing was shared or signed.";
+const MAY_KNOW = "The app may already know this account.";
 const NOT_LOADED = "WalletConnect could not be loaded. Check your internet connection and try again.";
 
-export type Event = "Connected" | "Approved" | "Declined" | "Failed" | "Ran out of time" | "Disconnected";
+export type Event = "Connected" | "Approved" | "Declined" | "Failed" | "Ran out of time" | "Cancelled" | "Disconnected";
 
 export interface HistoryEntry {
   readonly id: number;
@@ -38,7 +40,7 @@ export interface ConnectionState {
 }
 
 const EMPTY: ConnectionState = {
-  remote: { asker: undefined, open: undefined, phase: { kind: "idle", problem: undefined } },
+  remote: { asker: undefined, open: undefined, phase: { kind: "idle", problem: undefined, isLate: false } },
   signer: undefined,
   address: undefined,
   created: undefined,
@@ -94,7 +96,8 @@ export class Connection extends Store<ConnectionState> {
     }
     if (this.#borrower !== borrower) return;
     if (!this.#isOpen(id)) return this.#release("The request is gone.");
-    this.#change({ signer: borrower, address });
+    const origin = this.state().remote.asker?.origin ?? "";
+    this.#change({ signer: borrower, address, created: undefined, used: new Map([...this.state().used, [address, origin]]) });
     this.#answer(id, { kind: "connected", address });
   }
 
@@ -142,18 +145,22 @@ export class Connection extends Store<ConnectionState> {
     const { remote: before, address } = this.state();
     const { open, phase, asker } = remote;
     this.#change({ remote });
-    if (before.open && before.open.id !== open?.id && this.#settled !== before.open.id) this.#record("Ran out of time", "Nothing was shared or signed.", before.asker?.origin);
-    if (phase.kind === "linked" && before.phase.kind !== "linked" && address !== undefined && asker) {
-      this.#change({ created: undefined, used: new Map([...this.state().used, [address, asker.origin]]) });
-      this.#record("Connected", address);
-    }
+    if (before.open && before.open.id !== open?.id && this.#settled !== before.open.id) this.#recordDropped(before, phase);
+    if (phase.kind === "linked" && before.phase.kind !== "linked" && address !== undefined && asker) this.#record("Connected", address);
     if (phase.kind === "idle" || phase.kind === "ended") this.#part(before, phase.kind === "ended" ? phase.reason : phase.problem);
     if (open && open.id !== before.open?.id) this.#check(open);
   }
 
-  #part({ asker }: RemoteState, problem: string | undefined): void {
+  #recordDropped({ asker }: RemoteState, phase: RemotePhase): void {
+    if (phase.kind === "linked" || (phase.kind === "idle" && phase.isLate)) return this.#record("Ran out of time", NOTHING_SIGNED, asker?.origin);
+    const reason = phase.kind === "ended" ? phase.reason : phase.kind === "idle" ? phase.problem : undefined;
+    this.#record("Cancelled", `${reason ?? "You disconnected while a request was open."} ${NOTHING_SIGNED}`, asker?.origin);
+  }
+
+  #part({ asker, phase }: RemoteState, problem: string | undefined): void {
     const { address, created } = this.state();
-    const reason = problem ?? (address === undefined ? "This app was not connected." : "You ended the connection.");
+    const cause = problem ?? (address === undefined ? "This app was not connected." : "You ended the connection.");
+    const reason = address !== undefined && phase.kind !== "linked" ? `${cause} ${MAY_KNOW}` : cause;
     this.#release(reason);
     const left = address ?? created;
     if (left === undefined || !asker) return;
