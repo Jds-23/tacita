@@ -1,26 +1,93 @@
-import { CopyButton, saveFile } from "../common";
+import "../../styles/receive.css";
+import { WALLET_NAME } from "../../chain/account";
+import { shorten } from "../../disclosure";
+import { CopyButton, ExplorerLink, saveFile } from "../common";
+import { Flow, Summary } from "../flow/Flow";
+import { ConnectPublic } from "../receive/ConnectPublic";
+import { QrCode } from "../receive/QrCode";
+import { goTo } from "../route";
 import { Tint } from "../Tint";
 import type { PageProps } from "./page";
 
-export function Receive({ snapshot }: PageProps) {
+const PUBLIC = "public";
+const SIDES = [
+  { detail: "", label: "Private" },
+  { detail: PUBLIC, label: "Public" },
+] as const;
+const STEPS = ["Copy the address or save it as a file", "Give it to the person who pays you", "Wait for the money to arrive"] as const;
+
+export function Receive({ snapshot, detail, publicAccount, onPublicAccount }: PageProps) {
+  const isPublic = detail === PUBLIC;
+  const address = isPublic ? publicAccount : snapshot.address;
   return (
-    <section className="own-address sheet" aria-label="Your private address">
-      <div className="identity">
-        <div className="swatch">
-          <Tint seed={snapshot.addressId} />
-        </div>
-        <p>
-          Address ID <code>{snapshot.addressId}</code>
-          <span className="hint">The person who pays you sees the same ID. Compare it over another channel.</span>
-        </p>
+    <Flow
+      label="Receive"
+      onSubmit={() => undefined}
+      bar={
+        address ? (
+          <div className="receive-actions">
+            <CopyButton text={address}>Copy address</CopyButton>
+            <button type="button" className="secondary" onClick={() => saveFile(isPublic ? "public-address.txt" : "private-address.txt", address)}>
+              Save as file
+            </button>
+          </div>
+        ) : (
+          <p className="hint">Connect {WALLET_NAME} to show a public address.</p>
+        )
+      }
+      side={
+        <Summary
+          title="Share your address"
+          status={address ? "Ready" : "Not connected"}
+          steps={STEPS}
+          position={0}
+          rows={[
+            { label: "Receiving into", value: isPublic ? "Your public account" : "Your sealed balance" },
+            { label: "Copy gives", value: isPublic ? "A public Stellar address" : "Your full private address" },
+            { label: "Network", value: "Stellar testnet" },
+            { label: "Funds arrive", value: isPublic ? "In public. Shield them to seal them" : "Private, when the transfer is in the pool" },
+          ]}
+          note={isPublic ? "Everyone can see what arrives at a public address and what it holds." : "Only someone with access to the same pool can pay a private address."}
+        />
+      }
+    >
+      <div className="receive-switch" role="group" aria-label="Kind of address">
+        {SIDES.map((side) => (
+          <button key={side.label} type="button" aria-pressed={(side.detail === PUBLIC) === isPublic} onClick={() => goTo("receive", side.detail)}>
+            {side.label}
+          </button>
+        ))}
       </div>
-      <p>The address is long, so copy it or send it as a file.</p>
-      <div className="row">
-        <CopyButton text={snapshot.address}>Copy address</CopyButton>
-        <button type="button" className="quiet" onClick={() => saveFile("private-address.txt", snapshot.address)}>
-          Save as file
-        </button>
-      </div>
-    </section>
+      {isPublic ? (
+        <section className="receive-card" aria-label="Your public address">
+          <h2>Your public address</h2>
+          <p className="receive-warning">This address is public. Anyone can see who pays it and how much.</p>
+          {publicAccount && (
+            <>
+              <QrCode text={publicAccount} label={`QR code of your public address ${shorten(publicAccount)}`} />
+              <code className="receive-address">{publicAccount}</code>
+              <ExplorerLink kind="account" id={publicAccount}>
+                Open on the explorer
+              </ExplorerLink>
+            </>
+          )}
+          <ConnectPublic account={publicAccount} onPublicAccount={onPublicAccount} />
+        </section>
+      ) : (
+        <section className="receive-card" aria-label="Your private address">
+          <h2>Your private address</h2>
+          <div className="identity">
+            <div className="swatch">
+              <Tint seed={snapshot.addressId} />
+            </div>
+            <p>
+              Address ID <code>{snapshot.addressId}</code>
+              <span className="hint">The person who pays you sees the same ID. Compare it over another channel.</span>
+            </p>
+          </div>
+          <p>The address is too long for a QR code that scans well, so copy it or send it as a file.</p>
+        </section>
+      )}
+    </Flow>
   );
 }

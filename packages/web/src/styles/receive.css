@@ -1,0 +1,70 @@
+.receive-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.receive-switch button[aria-pressed="true"] {
+  background: var(--action);
+  color: var(--on-action);
+  text-decoration: underline;
+}
+
+.receive-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 18px;
+  border-radius: var(--radius);
+  background: var(--sheet);
+}
+
+.receive-card h2 {
+  font-size: 1rem;
+}
+
+.receive-warning {
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--window);
+  color: var(--window-ink);
+}
+
+.qr {
+  justify-self: center;
+  width: min(100%, 264px);
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: var(--radius);
+}
+
+.receive-address {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
+}
+
+.receive-connect {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.receive-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.receive-actions button {
+  flex: 1;
+}
+
+.receive-actions button:first-child {
+  background: var(--action);
+  color: var(--on-action);
+}

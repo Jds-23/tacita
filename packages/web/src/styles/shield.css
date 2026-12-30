@@ -1,0 +1,45 @@
+.shield-sources {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.shield-sources h2,
+.shield-sources h3 {
+  font-size: 1rem;
+  font-weight: 620;
+}
+
+.shield-sources h3 {
+  margin-top: 8px;
+}
+
+.shield-amounts {
+  display: grid;
+  font-size: 0.875rem;
+}
+
+.shield-faucet {
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+
+.shield-selected {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.unshield-strip {
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--window);
+  color: var(--window-ink);
+}
+
+@media (max-width: 480px) {
+  .shield-sources .tile {
+    flex-wrap: wrap;
+  }
+}
