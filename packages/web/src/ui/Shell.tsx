@@ -40,7 +40,7 @@ interface Entry {
 
 const ENTRIES: Record<Page, Entry> = {
   overview: { label: "Overview", lead: "What you hold in the pool.", Icon: OverviewIcon },
-  send: { label: "Send", lead: "Pay another private address from your sealed balance.", Icon: SendIcon },
+  send: { label: "Send", lead: "Pay a private address or a public Stellar account from your sealed balance.", Icon: SendIcon },
   receive: { label: "Receive", lead: "Give out your private address to be paid.", Icon: ReceiveIcon },
   shield: { label: "Shield", lead: "Deposit public funds into your sealed balance.", Icon: ShieldIcon },
   unshield: { label: "Unshield", lead: "Withdraw from your sealed balance to a public Stellar account.", Icon: UnshieldIcon },
