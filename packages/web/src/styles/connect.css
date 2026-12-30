@@ -28,6 +28,10 @@
   font-size: 0.875rem;
 }
 
+.connect-caution {
+  font-size: 0.875rem;
+}
+
 .connect-flag {
   color: var(--danger);
   font-size: 0.9375rem;
@@ -50,4 +54,130 @@ details > summary {
 .connect-steps h3 {
   font-size: 1.0625rem;
   line-height: 1.3;
+}
+
+.connect-page {
+  display: grid;
+  grid-template: "link status panel" auto "apps apps panel" auto "log log panel" 1fr / minmax(0, 3fr) minmax(0, 2fr) minmax(0, 4fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.connect-page > .sheet {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+
+.connect-page h2 {
+  font-size: 1.25rem;
+}
+
+.connect-link {
+  grid-area: link;
+}
+
+.connect-status {
+  grid-area: status;
+}
+
+.connect-apps {
+  grid-area: apps;
+}
+
+.connect-log {
+  grid-area: log;
+}
+
+.connect-page > .connect-panel {
+  grid-area: panel;
+  align-self: stretch;
+}
+
+.connect-request {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+}
+
+.connect-panel > .sheet {
+  padding: 0;
+}
+
+.connect-panel .connect-asker {
+  padding: 14px 18px;
+}
+
+.connect-tiles {
+  display: grid;
+  gap: 8px;
+}
+
+.connect-app {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 16px;
+  align-items: center;
+}
+
+.connect-app > .hint {
+  grid-column: 1 / -1;
+}
+
+.connect-history li {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.connect-history li > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.connect-history time {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.connect-used {
+  grid-column: 2 / -1;
+  color: var(--danger);
+}
+
+.badge {
+  display: inline-grid;
+  place-content: center;
+  min-width: 20px;
+  height: 20px;
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 99px;
+  background: var(--danger);
+  color: var(--sheet);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.shell[data-collapsed="true"] .sidebar nav a > .badge {
+  margin-left: -14px;
+}
+
+@media (max-width: 1240px) {
+  .connect-page {
+    grid-template: "link panel" auto "status panel" auto "apps panel" auto "log panel" 1fr / minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 860px) {
+  .connect-page {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .connect-page[data-busy="true"] > .connect-panel {
+    order: -1;
+  }
 }

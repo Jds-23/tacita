@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-export const PAGES = ["overview", "send", "receive", "shield", "unshield", "swap", "accounts", "activity", "settings"] as const;
+export const PAGES = ["overview", "send", "receive", "shield", "unshield", "swap", "connect", "accounts", "activity", "settings"] as const;
 export type Page = (typeof PAGES)[number];
 
 export interface Route {

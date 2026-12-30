@@ -10,7 +10,6 @@ import {
   AccountsIcon,
   ActivityIcon,
   ConnectIcon,
-  LinkIcon,
   LockIcon,
   MenuIcon,
   OverviewIcon,
@@ -25,7 +24,6 @@ import {
 } from "./icons";
 import { type Page, hrefOf } from "./route";
 
-const CONNECT_PAGE = "./connect.html";
 const COLLAPSED_KEY = "sidebar";
 const COLLAPSED = "collapsed";
 const EXPANDED = "expanded";
@@ -45,6 +43,7 @@ const ENTRIES: Record<Page, Entry> = {
   shield: { label: "Shield", lead: "Deposit public funds into your sealed balance.", Icon: ShieldIcon },
   unshield: { label: "Unshield", lead: "Withdraw from your sealed balance to a public Stellar account.", Icon: UnshieldIcon },
   swap: { label: "Swap", lead: "Trade from your sealed balance on Soroswap.", Icon: SwapIcon },
+  connect: { label: "Connect", lead: "Use a disposable account in another Stellar app.", Icon: ConnectIcon },
   accounts: { label: "Accounts", lead: "Disposable Stellar accounts, for use in other apps.", Icon: AccountsIcon },
   activity: { label: "Activity", lead: "Your own record, and what everyone else can read.", Icon: ActivityIcon },
   settings: { label: "Settings", lead: "Seed, appearance and network.", Icon: SettingsIcon },
@@ -60,13 +59,23 @@ function syncText(sync: SyncState, ledger: number): string {
   return `Ledger ${ledger}${source}`;
 }
 
-function PageLink({ page, current }: { page: Page; current: Page }) {
+function WaitingBadge() {
+  return (
+    <span className="badge">
+      <span aria-hidden="true">1</span>
+      <span className="visually-hidden">, 1 request waiting</span>
+    </span>
+  );
+}
+
+function PageLink({ page, current, isWaiting = false }: { page: Page; current: Page; isWaiting?: boolean }) {
   const { label, Icon } = ENTRIES[page];
   return (
     <li>
       <a href={hrefOf(page)} title={label} aria-current={page === current ? "page" : undefined}>
         <Icon />
         <span className="nav-label">{label}</span>
+        {isWaiting && <WaitingBadge />}
       </a>
     </li>
   );
@@ -81,7 +90,7 @@ function PageGroup({ title, children }: { title?: string; children: ReactNode })
   );
 }
 
-function Sidebar({ current, addressId, onNavigate }: { current: Page; addressId: string; onNavigate: () => void }) {
+function Sidebar({ current, addressId, isWaiting, onNavigate }: { current: Page; addressId: string; isWaiting: boolean; onNavigate: () => void }) {
   return (
     <div className="sidebar">
       <div className="sidebar-head">
@@ -103,16 +112,7 @@ function Sidebar({ current, addressId, onNavigate }: { current: Page; addressId:
         </PageGroup>
         {hasWalletConnect && (
           <PageGroup title="Apps">
-            <li>
-              <a href={CONNECT_PAGE} title="Connect" target="_blank" rel="noreferrer noopener">
-                <ConnectIcon />
-                <span className="nav-label">
-                  Connect
-                  <LinkIcon />
-                  <span className="visually-hidden">, opens a new tab</span>
-                </span>
-              </a>
-            </li>
+            <PageLink page="connect" current={current} isWaiting={isWaiting} />
           </PageGroup>
         )}
         <PageGroup title="Manage">
@@ -126,17 +126,17 @@ function Sidebar({ current, addressId, onNavigate }: { current: Page; addressId:
   );
 }
 
-function PageTitle({ page }: { page: Page }) {
+function PageTitle({ page, isWaiting }: { page: Page; isWaiting: boolean }) {
   const { label, lead } = ENTRIES[page];
   const heading = useRef<HTMLHeadingElement>(null);
   const shown = useRef(page);
   useEffect(() => {
     const previous = document.title;
-    document.title = `${label} · ${PRODUCT_NAME}`;
+    document.title = `${isWaiting ? "Request waiting" : label} · ${PRODUCT_NAME}`;
     return () => {
       document.title = previous;
     };
-  }, [label]);
+  }, [label, isWaiting]);
   useEffect(() => {
     if (shown.current === page) return;
     shown.current = page;
@@ -158,10 +158,11 @@ interface ShellProps {
   readonly snapshot: Snapshot;
   readonly sync: SyncState;
   readonly page: Page;
+  readonly isWaiting: boolean;
   readonly children: ReactNode;
 }
 
-export function Shell({ session, snapshot, sync, page, children }: ShellProps) {
+export function Shell({ session, snapshot, sync, page, isWaiting, children }: ShellProps) {
   const [isCollapsed, setIsCollapsed] = useState(() => localStorage.getItem(COLLAPSED_KEY) === COLLAPSED);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const closeMenu = (): void => setIsMenuOpen(false);
@@ -191,9 +192,9 @@ export function Shell({ session, snapshot, sync, page, children }: ShellProps) {
             Send
           </a>
           {hasWalletConnect && (
-            <a className="button quiet" href={CONNECT_PAGE} target="_blank" rel="noreferrer noopener">
+            <a className="button quiet" href={hrefOf("connect")} onClick={closeMenu}>
               Connect
-              <span className="visually-hidden">, opens a new tab</span>
+              {isWaiting && <WaitingBadge />}
             </a>
           )}
         </div>
@@ -201,9 +202,12 @@ export function Shell({ session, snapshot, sync, page, children }: ShellProps) {
           <LockIcon />
         </button>
       </header>
-      <Sidebar current={page} addressId={snapshot.addressId} onNavigate={closeMenu} />
+      <Sidebar current={page} addressId={snapshot.addressId} isWaiting={isWaiting} onNavigate={closeMenu} />
       <main>
-        <PageTitle page={page} />
+        <PageTitle page={page} isWaiting={isWaiting} />
+        <p className="visually-hidden" role="status">
+          {isWaiting && "An app is waiting for your answer on the Connect page."}
+        </p>
         {sync.kind === "failed" && (
           <Problem>
             {sync.message} Balances may be out of date.{" "}

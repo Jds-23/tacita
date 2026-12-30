@@ -1,4 +1,5 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { Connection } from "../connect/connection";
 import { PRODUCT_NAME } from "../product";
 import type { Session, State } from "../session";
 import { Problem } from "./common";
@@ -45,6 +46,8 @@ function Entrance({ session, state }: { session: Session; state: ClosedState }) 
 
 export function App({ session }: { session: Session }) {
   const state = useSyncExternalStore(session.subscribe, session.state);
+  const [connection] = useState(() => new Connection(session));
+  const isWaiting = useSyncExternalStore(connection.subscribe, connection.state).remote.open !== undefined;
   const route = useRoute();
   useEffect(() => {
     const touch = (): void => session.touch();
@@ -61,8 +64,8 @@ export function App({ session }: { session: Session }) {
         </p>
       )}
       {state.phase === "open" ? (
-        <Shell session={session} snapshot={state.snapshot} sync={state.sync} page={route.page}>
-          <Desk session={session} snapshot={state.snapshot} route={route} isCurrent={state.sync.kind !== "failed" && state.sync.kind !== "reconnecting"} />
+        <Shell session={session} snapshot={state.snapshot} sync={state.sync} page={route.page} isWaiting={isWaiting}>
+          <Desk session={session} connection={connection} snapshot={state.snapshot} route={route} isCurrent={state.sync.kind !== "failed" && state.sync.kind !== "reconnecting"} />
         </Shell>
       ) : (
         <>

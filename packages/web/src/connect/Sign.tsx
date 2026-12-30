@@ -6,6 +6,7 @@ import { Problem } from "../ui/common";
 import { Decision, type Level, type Place, Title, readable } from "./parts";
 import type { Trust } from "./source";
 
+const MAXIMUM_SUMMARY_LENGTH = 200;
 const TITLES: Record<SignRequest["kind"], string> = { transaction: "Sign a transaction", authEntry: "Sign an authorization" };
 const EFFECTS: Record<SignRequest["kind"], string> = {
   transaction: "If you approve, the app gets this transaction signed and can send it to the network.",
@@ -81,6 +82,12 @@ function StepItem({ step, position, level }: { step: Step; position: number; lev
 
 const stepNames = (steps: readonly number[]): string => `${steps.length === 1 ? "step" : "steps"} ${steps.join(", ")}`;
 
+function summaryOf([first, ...rest]: readonly Step[]): string {
+  if (!first) return "";
+  const line = (first.plain?.[0] ?? first.title).slice(0, MAXIMUM_SUMMARY_LENGTH);
+  return rest.length > 0 ? `${line}, and ${rest.length} more` : line;
+}
+
 const numbersOf = (steps: readonly Step[], isMeant: (step: Step) => boolean): number[] => steps.flatMap((step, position) => (isMeant(step) ? [position + 1] : []));
 
 function warningsOf(steps: readonly Step[]): ReadonlyMap<string, readonly number[]> {
@@ -99,7 +106,7 @@ interface SignProps {
   readonly request: SignRequest;
   readonly accounts: readonly DisposableAccount[];
   readonly connected: string | undefined;
-  readonly onSigned: (xdr: string) => void;
+  readonly onSigned: (xdr: string, summary: string) => void;
   readonly onFailed: (error: unknown) => void;
   readonly onDecline: () => void;
 }
@@ -117,10 +124,6 @@ export function Sign({ place, level = 1, trust, signer, request, accounts, conne
       isCurrent = false;
     };
   }, [signer, request]);
-  const approve = (): void => {
-    setIsSigning(true);
-    signer.sign(request).then(onSigned, onFailed);
-  };
   if (!review) {
     return (
       <section className="sheet stack" aria-label="Signing request">
@@ -136,6 +139,10 @@ export function Sign({ place, level = 1, trust, signer, request, accounts, conne
       </section>
     );
   }
+  const approve = (): void => {
+    setIsSigning(true);
+    signer.sign(request).then((xdr) => onSigned(xdr, summaryOf(review.steps)), onFailed);
+  };
   const account = accounts.find(({ address }) => address === review.address);
   const warnings = [...warningsOf(review.steps)];
   const flagged = numbersOf(review.steps, ({ danger }) => danger !== undefined);

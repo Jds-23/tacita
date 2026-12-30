@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { type Plugin, defineConfig } from "vite";
@@ -12,8 +11,7 @@ const LOCAL_RELAYER = "http://127.0.0.1:8702";
 const LOCAL_INDEXER = "http://127.0.0.1:8701";
 const LOCAL_FAUCET = "http://127.0.0.1:8703";
 const FIXTURE_MODE = "fixture";
-const CONNECT_PAGE = "connect.html";
-const PAGES = ["index.html", CONNECT_PAGE];
+const PAGES = ["index.html", "connect.html"];
 const WALLETCONNECT_ID = "9270e0a0c9a384a30c40c5b404b50f89";
 const WALLETCONNECT_RELAY = "wss://relay.walletconnect.org";
 const WALLETCONNECT_VERIFIER = "https://verify.walletconnect.org";
@@ -35,9 +33,9 @@ function testRunTransaction(step: string): string {
   return hash;
 }
 
-function contentPolicy(page: string): string {
+function contentPolicy(): string {
   const scriptHash = createHash("sha256").update(THEME_SCRIPT).digest("base64");
-  const connectUrls = page === CONNECT_PAGE && walletConnectId !== "" ? [walletConnectRelay, WALLETCONNECT_VERIFIER] : [];
+  const connectUrls = walletConnectId !== "" ? [walletConnectRelay, WALLETCONNECT_VERIFIER] : [];
   const origins = [...deployment.rpc_urls, relayerUrl, indexerUrl, faucetUrl, ...connectUrls].filter((url) => url !== "").map((url) => new URL(url).origin);
   return [
     "default-src 'self'",
@@ -57,11 +55,11 @@ function page(isBuild: boolean): Plugin {
     name: "page",
     transformIndexHtml: {
       order: "pre",
-      handler: (html, { filename }) => ({
+      handler: (html) => ({
         html: html.replaceAll("%PRODUCT_NAME%", PRODUCT_NAME),
         tags: [
           ...(isBuild
-            ? [{ tag: "meta", attrs: { "http-equiv": "Content-Security-Policy", content: contentPolicy(basename(filename)) }, injectTo: "head-prepend" as const }]
+            ? [{ tag: "meta", attrs: { "http-equiv": "Content-Security-Policy", content: contentPolicy() }, injectTo: "head-prepend" as const }]
             : []),
           { tag: "script", children: THEME_SCRIPT, injectTo: "head" as const },
         ],

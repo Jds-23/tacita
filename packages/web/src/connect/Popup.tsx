@@ -1,5 +1,5 @@
 import { type FormEvent, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ErrorCode, type Outcome } from "../../../connect/src/protocol";
+import type { Outcome } from "../../../connect/src/protocol";
 import { messageOf } from "../errors";
 import { PRODUCT_NAME } from "../product";
 import { Problem } from "../ui/common";
@@ -7,6 +7,7 @@ import { SealIcon } from "../ui/icons";
 import type { Access, AccessState } from "./access";
 import { Asker } from "./Asker";
 import { Connect } from "./Connect";
+import { DECLINED, failureOf } from "./outcomes";
 import { Pairing } from "./Pairing";
 import { type Place, Title, WalletLink, readable } from "./parts";
 import { Sign } from "./Sign";
@@ -15,8 +16,6 @@ import type { RemoteSource, RequestSource } from "./source";
 
 const IDLE_TITLE = `Connect · ${PRODUCT_NAME}`;
 const WAITING_TITLE = `Request waiting · ${PRODUCT_NAME}`;
-const DECLINED: Outcome = { kind: "failed", error: { code: ErrorCode.declined, message: "The user declined the request." } };
-const BROKEN: Outcome = { kind: "failed", error: { code: ErrorCode.internal, message: "The wallet could not complete the request." } };
 
 interface Notice {
   readonly title: string;
@@ -216,11 +215,11 @@ export function Popup({ source, remote, access }: PopupProps) {
   const decline = (id: string): void => finish(id, DECLINED, NOTICES.declined);
   const fail = (id: string, error: unknown): void => {
     const problem = messageOf(error);
+    const outcome = failureOf(error);
     if (error instanceof InvalidRequest) {
-      const outcome: Outcome = { kind: "failed", error: { code: ErrorCode.invalid, message: problem } };
       return finish(id, outcome, { title: "Request refused", text: "This request is not valid, so nothing was signed.", problem });
     }
-    finish(id, BROKEN, { title: "Request failed", text: "Nothing was signed. The app only learns that it failed.", problem });
+    finish(id, outcome, { title: "Request failed", text: "Nothing was signed. The app only learns that it failed.", problem });
   };
 
   useEffect(() => {

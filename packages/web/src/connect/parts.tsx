@@ -98,3 +98,13 @@ export function Decision({ action, trust, isBlocked, onAccept, onDecline, childr
     </div>
   );
 }
+
+export function ConnectFacts() {
+  return (
+    <ul className="connect-facts">
+      <li>The app learns the address you choose. It can see its public balance and history.</li>
+      <li>Using one account in two apps links them. Use one account per app.</li>
+      <li>Connecting does not allow the app to sign anything alone. You decide on each request here.</li>
+    </ul>
+  );
+}
