@@ -99,10 +99,10 @@ An app that already offers WalletConnect on `stellar:testnet` needs no change an
 
 | Step | Transaction |
 |---|---|
-| Fund the account | [`fac2f82b`](https://stellar.expert/explorer/testnet/tx/fac2f82bb70ea47f51e17e844f7d42ade7d79eaf5b33d67526e7fc611eea8758) |
-| Supply 5 XLM on Blend | [`b8077310`](https://stellar.expert/explorer/testnet/tx/b807731058179fd12cb4efa90f263232d6f8a46ca6d60271bae8b84957324fcb) |
-| Withdraw from Blend | [`1365eea7`](https://stellar.expert/explorer/testnet/tx/1365eea7633484ad6e5757b1ba023f1ea8822e25e471f1cf23a600b905174c64) |
-| Shield back | [`6534fb6d`](https://stellar.expert/explorer/testnet/tx/6534fb6df1957b973b682e25cbdef08111c7fb1446673d4f3f4321b310feac0f) |
+| Fund the account | [`4380ed54`](https://stellar.expert/explorer/testnet/tx/4380ed54c2226d8ffc401223a0ddbd1ae0c61c1b864dac2f10c2afc03757efc8) |
+| Supply 5 XLM on Blend | [`22c3bb32`](https://stellar.expert/explorer/testnet/tx/22c3bb329b91d6cf9a12984f9e8ffc4cb62cebff08042b135a8e341a4a7f6d34) |
+| Withdraw from Blend | [`27d0f551`](https://stellar.expert/explorer/testnet/tx/27d0f55197b1574f667a2ae47e4058e7b611582252f5ab8e7133642179f3018d) |
+| Shield back | [`9d2e82c9`](https://stellar.expert/explorer/testnet/tx/9d2e82c9c91c0317d31b3c1dbebff25eb59ec341a098455a8de0a398247a4474) |
 
 On Blend's site, wait a few seconds before you open the wallet list, or WalletConnect is still marked "Install". Reloading its page can drop the connection.
 

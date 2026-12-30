@@ -1,4 +1,4 @@
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import "../styles/connect.css";
 import type { Trust } from "./source";
 
@@ -41,7 +41,7 @@ interface Guard {
 function useGuard(isRead: boolean): Guard {
   const [isReady, setIsReady] = useState(false);
   const shownAt = useRef(performance.now());
-  useEffect(() => {
+  useLayoutEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const restart = (): void => {
       shownAt.current = performance.now();

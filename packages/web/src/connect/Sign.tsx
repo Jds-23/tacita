@@ -6,6 +6,7 @@ import { Problem } from "../ui/common";
 import { Decision, type Level, type Place, Title, readable } from "./parts";
 import type { Trust } from "./source";
 
+const MAXIMUM_NAMED_STEPS = 5;
 const MAXIMUM_SUMMARY_LENGTH = 200;
 const TITLES: Record<SignRequest["kind"], string> = { transaction: "Sign a transaction", authEntry: "Sign an authorization" };
 const EFFECTS: Record<SignRequest["kind"], string> = {
@@ -84,6 +85,9 @@ function StepItem({ step, position, level }: { step: Step; position: number; lev
 }
 
 const stepNames = (steps: readonly number[]): string => `${steps.length === 1 ? "step" : "steps"} ${steps.join(", ")}`;
+
+const shortStepNames = (steps: readonly number[]): string =>
+  steps.length > MAXIMUM_NAMED_STEPS ? `${stepNames(steps.slice(0, MAXIMUM_NAMED_STEPS))} and ${steps.length - MAXIMUM_NAMED_STEPS} more` : stepNames(steps);
 
 function summaryOf([first, ...rest]: readonly Step[]): string {
   if (!first) return "";
@@ -187,8 +191,8 @@ export function Sign({ place, level = 1, trust, signer, request, accounts, conne
         </details>
       )}
       <Decision action={isSigning ? "Signing…" : "Approve"} trust={trust} isBlocked={isSigning || !account} mustReadAll onAccept={approve} onDecline={onDecline}>
-        {flagged.length > 0 && <p className="connect-flag">Read the warning for {stepNames(flagged)} before you approve.</p>}
-        {unexplained.length > 0 && <p className="connect-flag">This wallet cannot explain {stepNames(unexplained)}. Read all of it before you approve.</p>}
+        {flagged.length > 0 && <p className="connect-flag">Read the warning for {shortStepNames(flagged)} before you approve.</p>}
+        {unexplained.length > 0 && <p className="connect-flag">This wallet cannot explain {shortStepNames(unexplained)}. Read all of it before you approve.</p>}
         {(review.fee !== undefined || review.steps.length > 1) && (
           <p className="connect-total">
             {review.steps.length > 1 && <span>{review.steps.length} steps</span>}
