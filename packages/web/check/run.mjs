@@ -968,6 +968,8 @@ async function runGroups(browser, names, shared) {
   return failed;
 }
 
+process.on("unhandledRejection", (error) => pageErrors.push(`a check left a rejected promise: ${error.message ?? error}`));
+
 rmSync(SCREENSHOTS, { recursive: true, force: true });
 mkdirSync(SCREENSHOTS, { recursive: true });
 let browser;
