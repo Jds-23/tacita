@@ -19,7 +19,7 @@ export function Side({ title, position, rows, note, intent, snapshot }: SideProp
   return (
     <>
       <Summary title={title} status="Draft" steps={STEPS} position={position} rows={rows} note={note} />
-      <Envelope disclosure={disclose(intent, snapshot.crowd[intent.asset] ?? 0)} seed={snapshot.addressId} />
+      <Envelope disclosure={disclose(intent, snapshot.crowd[intent.asset] ?? 0, undefined, snapshot.publicAddress)} seed={snapshot.addressId} />
     </>
   );
 }

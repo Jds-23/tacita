@@ -95,7 +95,7 @@ export function UnshieldMove({ session, snapshot, publicAccount, onReview }: Uns
               This is a private address. Unshield pays only public Stellar accounts. <a href={hrefOf("send")}>Pay it privately with Send</a>, and paste the address there.
             </p>
           )}
-          {publicAccount && (
+          {(asset === nativeAsset.id || publicAccount !== snapshot.publicAddress) && (
             <Tile title="To my public account" detail={<code>{shorten(publicAccount)}</code>} isSelected={payee === publicAccount} onChoose={() => change({ payee: publicAccount })} />
           )}
           <AmountCard label="You unshield" asset={asset} amount={draft.amount} available={available} balanceLabel="sealed" onAmount={(amount) => change({ amount })} />

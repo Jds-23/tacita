@@ -6,7 +6,7 @@ import { type Known, isPresent, spendable } from "../accountStates";
 import { Problem } from "../common";
 import { AmountCard, amountProblem, unitsOf } from "../flow/AmountCard";
 import { Flow, FlowBar } from "../flow/Flow";
-import { AccountPicker } from "../AccountPicker";
+import { AccountPicker, publicName } from "../AccountPicker";
 import type { PageProps } from "../pages/page";
 import { goTo } from "../route";
 import { AssetBar, AssetStep } from "./AssetStep";
@@ -32,19 +32,17 @@ export function ShieldMove({ source, funds, state, snapshot, publicAccount, onPu
   const held = heldOf(own);
   const movable = isPublic ? movableOf(own, asset) : spendable(own);
   const intent = shieldIntent(source, asset, unitsOf(amount, asset), publicAccount);
-  const from = source.kind === "public" ? (publicAccount ? `${WALLET_NAME} ${shorten(publicAccount)}` : "Not connected") : `Account ${source.account.index + 1} (${shorten(source.account.address)})`;
+  const from = source.kind === "public" ? `${publicName(publicAccount, snapshot.publicAddress)}, ${shorten(publicAccount)}` : `Account ${source.account.index + 1} (${shorten(source.account.address)})`;
   const missing =
-    isPublic && !publicAccount
-      ? `Connect ${WALLET_NAME}`
-      : !isDetails
-        ? selected === undefined
-          ? "Select an asset"
-          : undefined
-        : !isPublic && !isPresent(state)
+    !isDetails
+      ? selected === undefined
+        ? "Select an asset"
+        : undefined
+      : !isPublic && !isPresent(state)
         ? state === "missing"
           ? "Account not funded yet"
           : "Account balance not read"
-        : amountProblem(amount, asset, held, isPublic ? "The connected account does not hold this amount" : "This account does not hold this amount");
+        : amountProblem(amount, asset, held, isPublic ? "The public account does not hold this amount" : "This account does not hold this amount");
 
   const back = (): void => {
     if (isPublic && isDetails) {
@@ -60,6 +58,7 @@ export function ShieldMove({ source, funds, state, snapshot, publicAccount, onPu
   const picker = isPublic && (
     <AccountPicker
       account={publicAccount}
+      builtIn={snapshot.publicAddress}
       onAccount={(account) => {
         setProblem(undefined);
         onPublicAccount(account);
@@ -92,7 +91,7 @@ export function ShieldMove({ source, funds, state, snapshot, publicAccount, onPu
             { label: "Destination", value: "Your sealed balance" },
             { label: "Asset", value: selected === undefined ? "Not set" : token.code },
             { label: "Amount", value: intent.units > 0n ? amountLabel(intent.units, asset) : "Not set" },
-            { label: "Signed by", value: isPublic ? `You, in ${WALLET_NAME}` : "The account's key, on this device" },
+            { label: "Signed by", value: isPublic && publicAccount !== snapshot.publicAddress ? `You, in ${WALLET_NAME}` : "This wallet" },
           ]}
           note="Keep this page open until the deposit is in the pool."
         />
@@ -123,7 +122,7 @@ export function ShieldMove({ source, funds, state, snapshot, publicAccount, onPu
       ) : (
         <AssetStep selected={selected} balanceOf={(id) => heldOf(funds[id])} onSelect={setSelected}>
           {picker}
-          {publicAccount && assets.some(({ id }) => funds[id] === "missing") && <p className="hint">A token without a balance here is not held by this account yet.</p>}
+          {assets.some(({ id }) => funds[id] === "missing") && <p className="hint">A token without a balance here is not held by this account yet.</p>}
         </AssetStep>
       )}
       {problem && <Problem>{problem}</Problem>}

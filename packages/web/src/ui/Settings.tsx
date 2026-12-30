@@ -48,6 +48,7 @@ export function Notices() {
 
 export function Settings({ session }: { session: Session }) {
   const [isSeedOpen, setIsSeedOpen] = useState(false);
+  const [isKeyOpen, setIsKeyOpen] = useState(false);
   return (
     <div className="settings">
       <section className="sheet" aria-labelledby="settings-seed">
@@ -55,6 +56,13 @@ export function Settings({ session }: { session: Session }) {
         <p>Your seed restores the whole wallet. Anyone who has it can spend everything.</p>
         <button type="button" className="secondary" onClick={() => setIsSeedOpen(true)}>
           Show seed
+        </button>
+      </section>
+      <section className="sheet" aria-labelledby="settings-public">
+        <h2 id="settings-public">Public account</h2>
+        <p>Your seed restores this account too. Export its key only to use it in another Stellar wallet.</p>
+        <button type="button" className="secondary" onClick={() => setIsKeyOpen(true)}>
+          Export key
         </button>
       </section>
       <section className="sheet" aria-labelledby="settings-theme">
@@ -74,6 +82,15 @@ export function Settings({ session }: { session: Session }) {
           action="Show seed"
           reveal={(passphrase) => session.worker.call("revealSeed", passphrase)}
           onClose={() => setIsSeedOpen(false)}
+        />
+      )}
+      {isKeyOpen && (
+        <SecretDialog
+          title="Key of your public account"
+          warning="Anyone who has this key controls your public account. It opens nothing else of your wallet."
+          action="Show key"
+          reveal={(passphrase) => session.worker.call("revealPublicAccount", passphrase)}
+          onClose={() => setIsKeyOpen(false)}
         />
       )}
     </div>

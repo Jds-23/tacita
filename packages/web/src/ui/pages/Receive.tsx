@@ -1,9 +1,9 @@
 import "../../styles/receive.css";
-import { WALLET_NAME } from "../../chain/account";
+import { nativeAsset } from "../../config";
 import { shorten } from "../../disclosure";
+import { PublicChoice, publicName } from "../AccountPicker";
 import { CopyButton, ExplorerLink, saveFile } from "../common";
 import { Flow, Summary } from "../flow/Flow";
-import { ConnectPublic } from "../receive/ConnectPublic";
 import { QrCode } from "../receive/QrCode";
 import { goTo } from "../route";
 import { Tint } from "../Tint";
@@ -24,21 +24,17 @@ export function Receive({ snapshot, detail, publicAccount, onPublicAccount }: Pa
       label="Receive"
       onSubmit={() => undefined}
       bar={
-        address ? (
-          <div className="receive-actions">
-            <CopyButton text={address}>Copy address</CopyButton>
-            <button type="button" className="secondary" onClick={() => saveFile(isPublic ? "public-address.txt" : "private-address.txt", address)}>
-              Save as file
-            </button>
-          </div>
-        ) : (
-          <p className="hint">Connect {WALLET_NAME} to show a public address.</p>
-        )
+        <div className="receive-actions">
+          <CopyButton text={address}>Copy address</CopyButton>
+          <button type="button" className="secondary" onClick={() => saveFile(isPublic ? "public-address.txt" : "private-address.txt", address)}>
+            Save as file
+          </button>
+        </div>
       }
       side={
         <Summary
           title="Share your address"
-          status={address ? "Ready" : "Not connected"}
+          status="Ready"
           steps={STEPS}
           position={0}
           rows={[
@@ -62,16 +58,15 @@ export function Receive({ snapshot, detail, publicAccount, onPublicAccount }: Pa
         <section className="receive-card" aria-label="Your public address">
           <h2>Your public address</h2>
           <p className="receive-warning">This address is public. Anyone can see who pays it and how much.</p>
-          {publicAccount && (
-            <>
-              <QrCode text={publicAccount} label={`QR code of your public address ${shorten(publicAccount)}`} />
-              <code className="receive-address">{publicAccount}</code>
-              <ExplorerLink kind="account" id={publicAccount}>
-                Open on the explorer
-              </ExplorerLink>
-            </>
-          )}
-          <ConnectPublic account={publicAccount} onPublicAccount={onPublicAccount} />
+          <QrCode text={publicAccount} label={`QR code of your public address ${shorten(publicAccount)}`} />
+          <code className="receive-address">{publicAccount}</code>
+          <ExplorerLink kind="account" id={publicAccount}>
+            Open on the explorer
+          </ExplorerLink>
+          <p className="hint">
+            {publicName(publicAccount, snapshot.publicAddress)}.{publicAccount === snapshot.publicAddress && ` It can receive ${nativeAsset.code} only. The first payment must be at least 1 ${nativeAsset.code}, which creates the account.`}
+          </p>
+          <PublicChoice account={publicAccount} builtIn={snapshot.publicAddress} onAccount={onPublicAccount} />
         </section>
       ) : (
         <section className="receive-card" aria-label="Your private address">

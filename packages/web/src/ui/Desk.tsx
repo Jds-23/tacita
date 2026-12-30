@@ -35,7 +35,7 @@ interface DeskProps {
 
 export function Desk({ session, snapshot, route, isCurrent }: DeskProps) {
   const [reviewed, setReviewed] = useState<Intent>();
-  const [publicAccount, setPublicAccount] = useState("");
+  const [publicAccount, setPublicAccount] = useState(snapshot.publicAddress);
   const [finished, setFinished] = useState(0);
   const View = VIEWS[route.page];
   const close = (isDone: boolean): void => {

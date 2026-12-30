@@ -45,13 +45,11 @@ function Holdings({ snapshot, isCurrent, publicAccount, onPublicAccount, isHidde
         price={price}
         snapshot={snapshot}
         isCurrent={isCurrent}
-        publicAccount={publicAccount}
         show={show}
-        onPublicAccount={onPublicAccount}
       />
       <div className="overview-middle">
         <PrivacySplit holdings={holdings} price={price} show={show} />
-        <AccountsCard accounts={snapshot.accounts} states={states} publicAccount={publicAccount} isHidden={isHidden} onPublicAccount={onPublicAccount} />
+        <AccountsCard accounts={snapshot.accounts} states={states} publicAccount={publicAccount} builtIn={snapshot.publicAddress} isHidden={isHidden} onPublicAccount={onPublicAccount} />
       </div>
       <AssetsTable holdings={holdings} price={price} show={show} isCurrent={isCurrent} ledger={snapshot.ledger} reservedUntil={snapshot.reservedUntil} />
       <p className="hint">Opening this page reads your accounts together, so the Stellar server can link them.</p>

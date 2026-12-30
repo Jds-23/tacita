@@ -5,31 +5,40 @@ import { ExplorerLink } from "./common";
 
 const ADDRESS_LENGTH = 8;
 
-export function AccountPicker({ account, onAccount }: { account: string; onAccount: (address: string) => void }) {
+interface PublicChoiceProps {
+  readonly account: string;
+  readonly builtIn: string;
+  readonly onAccount: (address: string) => void;
+}
+
+export const publicName = (account: string, builtIn: string): string => (account === builtIn ? "In this wallet" : `From ${WALLET_NAME}`);
+
+export function PublicChoice({ account, builtIn, onAccount }: PublicChoiceProps) {
+  if (account === builtIn) return <ConnectVarial label={`Use a ${WALLET_NAME} account`} className="text-button" onConnected={onAccount} />;
   return (
-    <div className="account">
-      <span className="field-label">From Stellar account</span>
-      {account ? (
-        <div className="account-row">
-          <ExplorerLink kind="account" id={account}>
-            <code>{shorten(account, ADDRESS_LENGTH)}</code>
-          </ExplorerLink>
-          <ConnectVarial label="Use another" className="text-button" onConnected={onAccount} />
-        </div>
-      ) : (
-        <>
-          <ConnectVarial label={`Connect ${WALLET_NAME}`} className="secondary" onConnected={onAccount} />
-          <WalletHint />
-        </>
-      )}
-    </div>
+    <button type="button" className="text-button" onClick={() => onAccount(builtIn)}>
+      Use the account in this wallet
+    </button>
   );
 }
 
-export function WalletHint() {
+export function AccountPicker(props: PublicChoiceProps) {
+  const { account, builtIn } = props;
   return (
-    <p className="hint">
-      Works with the {WALLET_NAME} extension, formerly {WALLET_FORMER_NAME}, set to Test Net.
-    </p>
+    <div className="account">
+      <span className="field-label">From public account</span>
+      <div className="account-row">
+        <ExplorerLink kind="account" id={account}>
+          <code>{shorten(account, ADDRESS_LENGTH)}</code>
+        </ExplorerLink>
+        <span className="hint">{publicName(account, builtIn)}</span>
+      </div>
+      <PublicChoice {...props} />
+      {account === builtIn && (
+        <p className="hint">
+          You can also pay from the {WALLET_NAME} extension, formerly {WALLET_FORMER_NAME}, set to Test Net.
+        </p>
+      )}
+    </div>
   );
 }

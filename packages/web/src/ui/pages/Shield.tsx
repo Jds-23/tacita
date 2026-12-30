@@ -36,7 +36,7 @@ export function Shield({ direction, ...props }: PageProps & { direction: Directi
       side={
         <>
           <Summary title="Shield or unshield" status="Draft" steps={STEPS} position={0} rows={[{ label: "Source", value: "Not set" }]} />
-          {direction === "shield" && <Envelope disclosure={disclose(shieldIntent({ kind: "public" }, nativeAsset.id, 0n, publicAccount), 0)} seed={snapshot.addressId} />}
+          {direction === "shield" && <Envelope disclosure={disclose(shieldIntent({ kind: "public" }, nativeAsset.id, 0n, publicAccount), 0, undefined, snapshot.publicAddress)} seed={snapshot.addressId} />}
         </>
       }
     >

@@ -198,7 +198,7 @@ export function Send({ session, snapshot, onReview }: PageProps) {
 
   const draft = draftOf(asset, amount, recipient, memo);
   const intent = toIntent(draft);
-  const disclosure = disclose(intent, snapshot.crowd[asset] ?? 0);
+  const disclosure = disclose(intent, snapshot.crowd[asset] ?? 0, undefined, snapshot.publicAddress);
   const missing =
     (available === undefined ? NOT_READ : undefined) ??
     recipientProblem(recipient) ??

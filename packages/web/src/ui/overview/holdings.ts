@@ -52,12 +52,10 @@ export function holdingsOf(
     pending: pendingOf(snapshot, asset.id),
     note: "",
   }));
-  const open = publicAccount
-    ? assets.map((asset): Holding => {
-        const { units, note } = publicBalances[asset.id] ?? { units: "reading" as const, note: "" };
-        return { place: "public", asset, units, note, pending: 0n };
-      })
-    : [];
+  const open = assets.map((asset): Holding => {
+    const { units, note } = publicBalances[asset.id] ?? { units: "reading" as const, note: "" };
+    return { place: "public", asset, units, note, pending: 0n };
+  });
   const disposable: Holding = {
     place: "disposable",
     asset: nativeAsset,

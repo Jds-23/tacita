@@ -1,8 +1,8 @@
 import { detailOf } from "../accounts/names";
 import { describe } from "../../amount";
-import { WALLET_NAME } from "../../chain/account";
 import { assets, nativeAsset } from "../../config";
 import { shorten } from "../../disclosure";
+import { publicName } from "../AccountPicker";
 import { type Known, balanceText, isPresent } from "../accountStates";
 import { Tile } from "../flow/Choices";
 import { AccountsIcon, SealIcon, ShieldIcon } from "../icons";
@@ -25,8 +25,8 @@ export function SourceStep({ snapshot, publicAccount, funds, states, onChoose }:
       <Tile
         icon={<ShieldIcon />}
         title="Public"
-        detail={publicAccount ? `${WALLET_NAME} account ${shorten(publicAccount)}` : `Connect ${WALLET_NAME} in the next step`}
-        value={publicAccount && <span className="shield-amounts">{assets.map(({ id }) => <span key={id}>{fundsText(funds[id], id)}</span>)}</span>}
+        detail={`${publicName(publicAccount, snapshot.publicAddress)}, ${shorten(publicAccount)}`}
+        value={<span className="shield-amounts">{assets.map(({ id }) => <span key={id}>{fundsText(funds[id], id)}</span>)}</span>}
         action="Shield"
         onChoose={() => onChoose(PUBLIC_SOURCE)}
       />
