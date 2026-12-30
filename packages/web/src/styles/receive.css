@@ -48,12 +48,6 @@
   overflow-wrap: anywhere;
 }
 
-.receive-connect {
-  display: grid;
-  gap: 8px;
-  justify-items: start;
-}
-
 .receive-actions {
   display: flex;
   flex-wrap: wrap;
