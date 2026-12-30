@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { describe } from "../amount";
-import { type AccountState, accountState } from "../chain/stellar";
-import { nativeAsset } from "../config";
+import { type AccountState, accountState, publicBalance } from "../chain/stellar";
+import { assetById, nativeAsset } from "../config";
+import { NotLanded } from "../errors";
 import type { DisposableAccount } from "../wallet/protocol";
 
 export type Known = AccountState | "missing" | "failed" | undefined;
@@ -29,4 +30,23 @@ export function balanceText(state: Known): string {
   if (state === undefined) return "Reading…";
   if (state === "failed") return "Could not be read";
   return state === "missing" ? "Not funded yet" : describe(state.balance, nativeAsset.id, false);
+}
+
+export type Holding = bigint | "none" | "failed" | undefined;
+
+export function useHolding(address: string, asset: number, ledger: number, isFunded: boolean): Holding {
+  const [holding, setHolding] = useState<Holding>();
+  useEffect(() => {
+    let isCurrent = true;
+    if (isFunded) {
+      publicBalance(address, assetById(asset)).then(
+        (units) => isCurrent && setHolding(units),
+        (error: unknown) => isCurrent && setHolding((known) => (error instanceof NotLanded ? "none" : (known ?? "failed"))),
+      );
+    }
+    return () => {
+      isCurrent = false;
+    };
+  }, [address, asset, ledger, isFunded]);
+  return holding;
 }

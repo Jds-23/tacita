@@ -1,0 +1,210 @@
+.accounts-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+}
+
+.account-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1.5fr) minmax(0, 1.5fr);
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--line);
+}
+
+.account-grid > div {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  min-width: 0;
+  padding: 18px;
+  background: var(--sheet);
+  overflow-wrap: anywhere;
+}
+
+.account-grid strong {
+  font-size: 1.25rem;
+  text-align: left;
+}
+
+.account-grid > .account-total {
+  grid-row: span 2;
+}
+
+.account-total strong {
+  font-size: 2rem;
+  line-height: 1.15;
+}
+
+.account-grid > .account-wide {
+  grid-column: 2 / -1;
+}
+
+.account-strip {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.account-section,
+.account-empty {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.account-empty summary {
+  min-height: 44px;
+  padding: 10px 0;
+  font-weight: 620;
+  cursor: pointer;
+}
+
+.account-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+  gap: 12px;
+}
+
+.account-card {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  height: 100%;
+  min-height: 130px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--sheet);
+  text-decoration: none;
+}
+
+.account-card:hover {
+  border-color: var(--action);
+}
+
+.account-card .account-balance {
+  align-self: end;
+  text-align: left;
+}
+
+.account-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.account-new {
+  align-content: center;
+  justify-items: center;
+  border-style: dashed;
+  background: none;
+  color: var(--action);
+  font-weight: 620;
+}
+
+.account-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.account-back {
+  padding: 0 10px;
+}
+
+.account-back .icon {
+  width: 1.15em;
+  margin: 0;
+}
+
+.account-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.account-main,
+.account-action,
+.account-block {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+}
+
+.account-action .amount-card {
+  border: 1px solid var(--line);
+}
+
+.account-lines li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.account-lines li > div {
+  display: grid;
+}
+
+.account-origin {
+  justify-items: end;
+}
+
+.account-token {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.account-details dl {
+  display: grid;
+  gap: 12px;
+}
+
+.account-details dt {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.account-details dd {
+  overflow-wrap: anywhere;
+}
+
+.account-details .text-button {
+  justify-self: center;
+}
+
+.account-how {
+  display: grid;
+  gap: 10px;
+}
+
+@media (max-width: 900px) {
+  .account-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .account-details {
+    order: -1;
+  }
+}
+
+@media (max-width: 640px) {
+  .account-grid,
+  .account-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .account-grid > .account-total,
+  .account-grid > .account-wide {
+    grid-row: auto;
+    grid-column: auto;
+  }
+}
