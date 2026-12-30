@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 
 export const PASSPHRASE = "correct horse battery";
 const SETTLE_TIMEOUT = 30_000;
+const REVIEW_BUTTON = /^Review( swap| private payment| public payment)?$/;
 
 export async function createWallet(page) {
   await page.getByRole("button", { name: "Create a wallet" }).click();
@@ -38,14 +39,59 @@ export async function unlock(page) {
   await synced(page);
 }
 
-export const pick = (page, tab) => page.getByRole("navigation").getByRole("button", { name: tab, exact: true }).click();
+export const heading = (page, name) => page.getByRole("heading", { level: 1, name, exact: true }).waitFor();
 
-export const amount = (page, value) => page.locator("#amount").fill(value);
+export async function pick(page, name) {
+  const menu = page.getByRole("button", { name: "Menu", exact: true });
+  if (await menu.isVisible()) await menu.click();
+  await page.getByRole("navigation", { name: "Pages" }).getByRole("link", { name, exact: true }).click();
+  await heading(page, name);
+}
 
-export const balance = async (page, code) => Number((await page.locator(`[data-balance="${code}"]`).textContent()).replaceAll(" ", ""));
+export async function overview(page) {
+  await page.evaluate(() => {
+    if (location.hash !== "" && location.hash !== "#overview") location.hash = "#overview";
+  });
+  await heading(page, "Overview");
+  return page.locator(".assets");
+}
+
+export const amount = (page, value) => page.locator("[data-amount]").fill(value);
+
+export async function balance(page, code) {
+  const assets = await overview(page);
+  return Number((await assets.locator(`[data-balance="${code}"]`).textContent()).replaceAll(" ", ""));
+}
+
+export async function chooseAsset(page, code) {
+  const choice = page.getByRole("radio", { name: new RegExp(`^${code}\\b`) });
+  if (!(await choice.isVisible())) await page.getByRole("button", { name: "Back", exact: true }).click();
+  await choice.check();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.locator(".amount-card").waitFor();
+}
+
+export const recipient = (page) => page.locator(".address-input");
+
+export async function transfer(page, { asset = "XLM", value, address, memo }) {
+  await pick(page, "Send");
+  await chooseAsset(page, asset);
+  await recipient(page).fill(address);
+  if (memo !== undefined) await page.getByLabel("Memo, only the recipient can read it").fill(memo);
+  await amount(page, value);
+}
+
+export async function payOut(page, { asset = "XLM", value, payee }) {
+  await pick(page, "Unshield");
+  await chooseAsset(page, asset);
+  await page.getByLabel("To Stellar account").fill(payee);
+  await amount(page, value);
+}
+
+export const reviewButton = (page) => page.getByRole("button", { name: REVIEW_BUTTON });
 
 export async function review(page) {
-  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await reviewButton(page).click();
   const dialog = page.getByRole("dialog");
   await dialog.locator(".window").waitFor();
   assert.match(await dialog.innerText(), /Everyone can see[\s\S]*Stays hidden/);
@@ -61,17 +107,31 @@ export async function finish(dialog, action, outcome) {
   return text;
 }
 
-export async function deposit(page, value) {
-  await pick(page, "Deposit");
-  await amount(page, value);
-  const connect = page.getByRole("button", { name: /^Connect/ });
-  if (await connect.isVisible()) await connect.click();
+export async function publicSource(page) {
+  await pick(page, "Shield");
+  await page.getByRole("button", { name: /^Public\b/ }).click();
+  await page.locator(".account").waitFor();
+}
+
+export const connectButton = (page) => page.locator(".account").getByRole("button", { name: /^Connect / });
+
+export async function fillDeposit(page, value) {
+  await publicSource(page);
+  if (await connectButton(page).isVisible()) await connectButton(page).click();
   await page.locator(".account-row").waitFor();
+  await chooseAsset(page, "XLM");
+  await amount(page, value);
+}
+
+export async function deposit(page, value) {
+  await fillDeposit(page, value);
   return finish(await review(page), /^Sign in/, /^Deposited/);
 }
 
+export const faucetButton = (page) => page.getByRole("button", { name: "Get 100 test XLM" });
+
 export async function useFaucet(page) {
-  await page.getByRole("button", { name: "Get 100 test XLM" }).click();
+  await faucetButton(page).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("heading", { name: "Received 100 XLM" }).waitFor({ timeout: SETTLE_TIMEOUT });
   assert.match(await dialog.innerText(), /Everyone can see[\s\S]*Paid by the faucet's account[\s\S]*100 XLM[\s\S]*Ledger \d+[\s\S]*\(inner\)[\s\S]*Stays hidden/);
@@ -85,21 +145,42 @@ export async function quoteSwap(page, value) {
   await page.locator(".quote-output").waitFor();
 }
 
-export const accountRow = (page, position = 0) => page.locator("[data-account]").nth(position);
+export const accountCards = (page) => page.locator("[data-account]");
+
+export async function accounts(page) {
+  await pick(page, "Accounts");
+  await page.locator(".account-section").waitFor();
+  return accountCards(page);
+}
+
+export async function openAccount(page, address) {
+  const shown = page.locator(".account-details code", { hasText: address });
+  if (await shown.isVisible()) return;
+  const card = (await accounts(page)).and(page.locator(`[data-account="${address}"]`));
+  await card.waitFor({ state: "attached" });
+  if (!(await card.isVisible())) await page.locator(".account-empty summary").click();
+  await card.click();
+  await shown.waitFor();
+}
 
 export async function newAccount(page) {
-  await pick(page, "Accounts");
-  const known = await page.locator("[data-account]").count();
-  await page.getByRole("button", { name: "New disposable account" }).click();
-  await page.locator("[data-account]").nth(known).waitFor();
-  return accountRow(page).getAttribute("data-account");
+  await accounts(page);
+  await page.locator(".account-new").click();
+  await page.getByRole("button", { name: "Create account", exact: true }).click();
+  const address = (await page.locator(".account-details code").textContent()).trim();
+  await accounts(page);
+  await page.locator(`[data-account="${address}"]`).waitFor({ state: "attached" });
+  return address;
 }
 
 export async function moveAccount(page, address, action, value) {
-  await pick(page, "Accounts");
-  await page.locator(`[data-account="${address}"]`).getByRole("button", { name: action, exact: true }).click();
+  await openAccount(page, address);
+  await page.locator(".account-details").getByRole("button", { name: action, exact: true }).click();
   if (value) await amount(page, value);
-  else await page.getByRole("button", { name: /Use all$/ }).click();
+  else await page.getByRole("button", { name: "MAX", exact: true }).click();
 }
 
-export const accountHolds = (page, address, text) => page.locator(`[data-account="${address}"] .account-balance`, { hasText: text }).waitFor({ timeout: SETTLE_TIMEOUT });
+export async function accountHolds(page, address, text) {
+  await openAccount(page, address);
+  await page.locator(".account-strip .account-balance", { hasText: text }).waitFor({ timeout: SETTLE_TIMEOUT });
+}

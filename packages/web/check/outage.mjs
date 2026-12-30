@@ -101,15 +101,27 @@ async function checkOutage({ openPage, servers, report }) {
   await flows.deposit(page, "100");
   await page.evaluate(() => (globalThis.isSamePage = true));
 
+  const reconnecting = page.locator('.sync[data-state="reconnecting"]', { hasText: "Reconnecting to Stellar" });
   stellar.setAll(down);
-  await page.locator('.sync[data-state="reconnecting"]', { hasText: "Reconnecting to Stellar" }).waitFor({ timeout: SETTLE_TIMEOUT });
+  await reconnecting.waitFor({ timeout: SETTLE_TIMEOUT });
   assert.equal(await flows.balance(page, "XLM"), 100);
   await page.getByText(/^Not current, from ledger \d+$/).first().waitFor();
   assert.equal(await page.getByRole("alert").count(), 0);
   await flows.pick(page, "Swap");
   await flows.amount(page, "5");
   await page.getByText("Reconnecting to Stellar. The price follows.").waitFor({ timeout: SETTLE_TIMEOUT });
-  await page.getByRole("button", { name: "Review", exact: true }).click();
+  assert.ok(await page.getByRole("button", { name: "Reconnecting to Stellar…", exact: true }).isDisabled());
+
+  stellar.setFault(2, undefined);
+  await page.locator(".quote-output").waitFor({ timeout: SETTLE_TIMEOUT });
+  await flows.synced(page);
+  assert.equal(await flows.balance(page, "XLM"), 100);
+  assert.equal(await page.getByText(/^Not current/).count(), 0);
+
+  await flows.quoteSwap(page, "5");
+  stellar.setAll(down);
+  await reconnecting.waitFor({ timeout: SETTLE_TIMEOUT });
+  await flows.reviewButton(page).click();
   await page.getByText("Reconnecting to Stellar. This continues by itself.").waitFor({ timeout: SETTLE_TIMEOUT });
 
   stellar.setFault(2, undefined);
@@ -117,7 +129,6 @@ async function checkOutage({ openPage, servers, report }) {
   await page.getByRole("button", { name: "Close" }).click();
   await flows.synced(page);
   await page.locator(".quote-output").waitFor();
-  assert.equal(await page.getByText(/^Not current/).count(), 0);
   report("all Stellar servers down: the balance stays and is marked, then page, price and review recover without a reload");
 
   stellar.setAll(undefined);
@@ -143,10 +154,7 @@ async function checkDelivery({ openPage, servers, report }) {
   const second = await openPage(cut);
   await flows.createWallet(second);
   cut.setAll(onlyFor("sendTransaction", down));
-  await flows.pick(second, "Deposit");
-  await flows.amount(second, "10");
-  await second.getByRole("button", { name: /^Connect/ }).click();
-  await second.locator(".account-row").waitFor();
+  await flows.fillDeposit(second, "10");
   const dialog = await flows.review(second);
   await dialog.getByRole("button", { name: /^Sign in/ }).click();
   await until("a second attempt to send", () => cut.calls.filter(({ body }) => body.method === "sendTransaction").length > cut.origins.length);
@@ -198,7 +206,7 @@ async function checkFaucet({ openPage, servers, setOutage, report }) {
   page.on("request", (request) => {
     if (request.method() === "POST" && request.url().endsWith("/v1/faucet")) inners.push(request.postDataJSON().inner);
   });
-  const button = page.getByRole("button", { name: "Get 100 test XLM" });
+  const button = flows.faucetButton(page);
   const dialog = page.getByRole("dialog");
   const received = dialog.getByRole("heading", { name: "Received 100 XLM" });
   await setOutage("faucet", true);
@@ -211,7 +219,7 @@ async function checkFaucet({ openPage, servers, setOutage, report }) {
   assert.equal(inners.length, 1);
   report("the first Stellar server is down: the faucet pays through the second one, and its button comes back by itself");
 
-  await flows.pick(page, "Deposit");
+  await flows.pick(page, "Shield");
   await button.waitFor();
   stellar.setAll(down);
   await page.locator('.sync[data-state="reconnecting"]').waitFor({ timeout: SETTLE_TIMEOUT });
@@ -224,7 +232,7 @@ async function checkFaucet({ openPage, servers, setOutage, report }) {
   assert.equal(await flows.balance(page, "XLM"), 200);
   assert.equal(inners.length, 2);
 
-  await flows.pick(page, "Deposit");
+  await flows.pick(page, "Shield");
   await setOutage("faucetAnswer", true);
   await button.click();
   await until("the third faucet request", () => inners.length > 2);
@@ -273,9 +281,12 @@ async function checkEventPages({ openPage, servers, setOutage, report }) {
   report("an event read that breaks between pages restarts on the next server");
 }
 
-export async function checkOutages(context) {
+export async function checkServerOutages(context) {
   await checkFirstServer(context);
   await checkOutage(context);
+}
+
+export async function checkDeliveries(context) {
   await checkDelivery(context);
   await checkWrongState(context);
   await checkFaucet(context);

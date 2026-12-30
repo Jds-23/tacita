@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize } from "node:path";
+import { promisify } from "node:util";
 import { chromium } from "playwright-core";
-import { Keypair } from "@stellar/stellar-sdk";
+import { Keypair, TransactionBuilder, scValToNative } from "@stellar/stellar-sdk";
 import { checkConnect } from "./connect.mjs";
 import * as flows from "./flows.mjs";
-import { checkOutages, stellarServers } from "./outage.mjs";
+import { checkDeliveries, checkServerOutages, stellarServers } from "./outage.mjs";
 import { checkWalletConnect } from "./walletconnect.mjs";
 
 const PACKAGE = new URL("..", import.meta.url).pathname;
@@ -15,10 +16,13 @@ const DIST = join(PACKAGE, "dist");
 const DIST_WITHOUT_FAUCET = join(PACKAGE, "../../target/web-without-faucet");
 const DIST_WITH_LOCAL_RELAY = join(PACKAGE, "../../target/web-local-relay");
 const SCREENSHOTS = join(PACKAGE, "../../target/web-screenshots");
-const FIXTURE_URL = "http://127.0.0.1:8799";
+const FIRST_FIXTURE_PORT = 8771;
 const RELAY_ADDRESS = "127.0.0.1:8798";
-const DEVELOPMENT_URL = "http://127.0.0.1:5180";
-const FIXTURE_TRACES = [/fixture mode/i, /8799/, /installFixtureExtension/, /fixture extension/i, /x-fixture/i];
+const DEVELOPMENT_PORT = 5191;
+const DEVELOPMENT_URL = `http://127.0.0.1:${DEVELOPMENT_PORT}`;
+const CONCURRENT_GROUPS = 3;
+const ONLY_FLAG = "--only=";
+const FIXTURE_TRACES = [/fixture mode/i, /8799/, /127\.0\.0\.1:877\d/, /installFixtureExtension/, /fixture extension/i, /x-fixture/i];
 const FORBIDDEN_CLAIMS = [/quantum[- ]safe/i, /128-bit post-quantum/i, /first post-quantum/i];
 const CONTENT_TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".svg": "image/svg+xml", ".woff2": "font/woff2" };
 const LIVE_FLAG = "--testnet";
@@ -26,18 +30,45 @@ const CONNECT_FLAG = "--connect";
 const CONNECT_PAGE = "/connect.html";
 const openerPolicy = (path) => (path === CONNECT_PAGE ? "unsafe-none" : "same-origin-allow-popups");
 const DESKTOP = { width: 1280, height: 900 };
-const PHONE = { width: 390, height: 844 };
+const PHONE = { width: 420, height: 844 };
+const SMALL_PHONE = { width: 390, height: 844 };
+const THEMES = ["light", "dark"];
 const START_ATTEMPTS = 60;
 const START_PAUSE = 250;
 const PRICE_TOLERANCE = 0.01;
+const PRICE_REFERENCE_DIVISOR = 10n;
+const PRICE_FUNCTION = "router_get_amounts_out";
+const ADDRESS_IN_URL = /[GC][A-Z2-7]{55}/;
+const PAGE_HEADINGS = ["Overview", "Send", "Receive", "Shield", "Unshield", "Swap", "Accounts", "Activity", "Settings"];
 
 const deployment = JSON.parse(readFileSync(join(PACKAGE, "../../deployments/testnet.json"), "utf8"));
 const processes = [];
 const report = (text) => console.log(`ok ${text}`);
+const run = promisify(execFile);
 
-function start(command, parameters) {
-  const child = spawn(command, parameters, { cwd: PACKAGE, stdio: ["ignore", "ignore", "inherit"] });
+function start(command, parameters, environment = {}) {
+  const child = spawn(command, parameters, { cwd: PACKAGE, env: { ...process.env, ...environment }, stdio: ["ignore", "ignore", "inherit"] });
   processes.push(child);
+}
+
+const build = (directory, environment) =>
+  run("bunx", ["vite", "build", "--logLevel", "warn", "--outDir", directory, "--emptyOutDir"], { cwd: PACKAGE, env: { ...process.env, ...environment } });
+
+let nextFixturePort = FIRST_FIXTURE_PORT;
+
+async function startFixture() {
+  const port = nextFixturePort;
+  nextFixturePort += 1;
+  const url = `http://127.0.0.1:${port}`;
+  await assertFree(url);
+  start("bun", ["dev/server.ts"], { FIXTURE_PORT: String(port) });
+  await reachable(`${url}/v1/status`);
+  return {
+    port,
+    url,
+    setOutage: (service, isDown) => fetch(`${url}/outage`, { method: "POST", body: JSON.stringify({ service, isDown }) }),
+    servers: () => stellarServers(deployment, url),
+  };
 }
 
 async function reachable(url) {
@@ -52,8 +83,6 @@ async function assertFree(url) {
   const isTaken = await fetch(url).then(() => true, () => false);
   if (isTaken) throw new Error(`${url} is already in use`);
 }
-
-const setOutage = (service, isDown) => fetch(`${FIXTURE_URL}/outage`, { method: "POST", body: JSON.stringify({ service, isDown }) });
 
 function files(directory) {
   return readdirSync(directory, { recursive: true, withFileTypes: true })
@@ -92,20 +121,27 @@ async function forward(route, target) {
   await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
 }
 
-async function productionPage(browser, url, { extension, hasFaucet = true, hasApps = false, stellar = stellarServers(deployment, FIXTURE_URL) } = {}) {
+async function productionPage(browser, url, { fixture, extension, hasFaucet = true, hasApps = false, stellar = fixture.servers() }) {
   const context = await browser.newContext({ viewport: DESKTOP, permissions: [] });
   await context.route((target) => target.origin !== new URL(url).origin && !target.protocol.startsWith("data"), (route) => {
     const target = new URL(route.request().url());
     if (stellar.serves(target.origin)) return stellar.answer(route);
-    if (target.port === "8703" && hasFaucet) return forward(route, `${FIXTURE_URL}${target.pathname}`);
-    if (["8701", "8702"].includes(target.port)) return forward(route, `${FIXTURE_URL}${target.pathname}${target.search}`);
+    if (target.port === "8703" && hasFaucet) return forward(route, `${fixture.url}${target.pathname}`);
+    if (["8701", "8702"].includes(target.port)) return forward(route, `${fixture.url}${target.pathname}${target.search}`);
     return hasApps && target.hostname === "127.0.0.1" ? route.continue() : route.abort();
   });
   if (extension) await context.addInitScript(extension);
   const page = await context.newPage();
   watchErrors(page);
+  watchAddresses(page);
   await page.goto(url);
   return page;
+}
+
+function watchAddresses(page) {
+  page.on("framenavigated", (frame) => {
+    if (ADDRESS_IN_URL.test(frame.url())) pageErrors.push(`an account address is in the URL ${frame.url()}`);
+  });
 }
 
 const pageErrors = [];
@@ -129,11 +165,12 @@ async function bundleExtension() {
   return `(() => {${built.stdout.replace(/export\s*\{[\s\S]*?\};?\s*$/, "")}\ninstallFixtureExtension();})();`;
 }
 
-async function checkProduction(browser) {
-  const extension = await bundleExtension();
+async function checkProduction(browser, { extension }) {
+  const fixture = await startFixture();
+  const { setOutage } = fixture;
   const server = await serveDistribution();
   const url = `http://127.0.0.1:${server.address().port}/`;
-  const alice = await productionPage(browser, url, { extension });
+  const alice = await productionPage(browser, url, { fixture, extension });
   await checkAccessibility(alice, "landing");
   const seed = await flows.createWallet(alice);
   assert.equal(await alice.locator(".fixture-banner").count(), 0);
@@ -154,54 +191,52 @@ async function checkProduction(browser) {
   assert.equal(await flows.balance(alice, "XLM"), 75);
   report(`private swap, ${/[\d.]+ kB, made here in \d+ ms/.exec(swapText)[0]}, accepted by the real verifier code`);
 
-  const bob = await productionPage(browser, url);
+  const bob = await productionPage(browser, url, { fixture });
   const bobSeed = await flows.createWallet(bob);
   assert.notEqual(bobSeed, seed);
-  await flows.pick(bob, "Deposit");
-  await bob.getByRole("button", { name: /^Connect/ }).click();
+  await flows.publicSource(bob);
+  await flows.connectButton(bob).click();
   await bob.getByText("was not found in this browser").waitFor();
   report("a missing browser wallet is explained");
+  await flows.pick(bob, "Receive");
   const [download] = await Promise.all([bob.waitForEvent("download"), bob.getByRole("button", { name: "Save as file" }).click()]);
   const bobAddress = readFileSync(await download.path(), "utf8");
 
-  await flows.pick(alice, "Send");
-  await flows.amount(alice, "5");
-  await alice.getByLabel("Recipient's private address").fill(bobAddress.slice(0, -4));
+  await flows.transfer(alice, { value: "5", address: bobAddress.slice(0, -4) });
   await alice.getByText("This address cannot be used here").waitFor();
-  await alice.getByLabel("Recipient's private address").fill(bobAddress);
+  assert.ok(await alice.getByRole("button", { name: "Correct the recipient", exact: true }).isDisabled());
+  await flows.recipient(alice).fill(bobAddress);
   await alice.getByLabel("Memo, only the recipient can read it").fill("lunch");
   await alice.locator(".identity").waitFor();
   await flows.finish(await flows.review(alice), "Prove and send", /^Sent/);
+  await flows.pick(bob, "Activity");
   await bob.getByText("Received 5 XLM").waitFor({ timeout: 30_000 });
   await bob.getByText("Memo: lunch").waitFor();
   report("private transfer received by a second wallet");
 
   await setOutage("submit", true);
-  await flows.pick(alice, "Withdraw");
-  await flows.amount(alice, "10");
-  await alice.getByLabel("To Stellar account").fill(deployment.admin);
+  await flows.payOut(alice, { value: "10", payee: deployment.admin });
   const withdrawal = await flows.review(alice);
   await withdrawal.getByRole("button", { name: "Prove and withdraw" }).click();
   await withdrawal.getByRole("heading", { name: "Waiting, not confirmed" }).waitFor({ timeout: 30_000 });
   await withdrawal.getByText("may pay twice").waitFor();
-  assert.match(await alice.locator(".balances").innerText(), /waiting until ledger \d+/);
+  assert.match(await (await flows.overview(alice)).innerText(), /waiting until ledger \d+/);
   await setOutage("submit", false);
   await flows.finish(withdrawal, "Send the same proof again", /^Withdrawn/);
   assert.equal(await flows.balance(alice, "XLM"), 60);
   report("a refused spend waits with its notes reserved, and the same proof lands later");
 
-  await checkAccounts(browser, url);
-
-  await checkUncertainSpends(alice, bob);
+  await checkUncertainSpends(fixture, alice, bob);
 
   await setOutage("relayer", true);
-  await flows.amount(alice, "1");
-  await alice.getByRole("button", { name: "Review", exact: true }).click();
+  await flows.payOut(alice, { value: "1", payee: deployment.admin });
+  await flows.reviewButton(alice).click();
   await alice.getByText("The relayer is not available right now.").waitFor();
   await alice.getByRole("button", { name: "Close" }).click();
   await setOutage("relayer", false);
   report("an unavailable relayer is reported");
 
+  await flows.pick(alice, "Activity");
   await alice.getByRole("radio", { name: "What everyone sees" }).check();
   await alice.getByText("Someone sent something").first().waitFor();
   assert.equal(await alice.locator(".record").getByText("lunch").count(), 0);
@@ -209,41 +244,53 @@ async function checkProduction(browser) {
   await alice.getByRole("button", { name: "Lock" }).click();
   await flows.unlock(alice);
   assert.equal(await flows.balance(alice, "XLM"), 60);
-  const restored = await productionPage(browser, url);
+  const restored = await productionPage(browser, url, { fixture });
   await flows.restoreWallet(restored, seed);
   assert.equal(await flows.balance(restored, "XLM"), 60);
   assert.equal(await flows.balance(restored, "TUSDC"), await flows.balance(alice, "TUSDC"));
+  await flows.pick(restored, "Activity");
   assert.equal(await restored.locator(".record li").count(), 4);
   report("locking and restoring from the seed bring back balances and history");
 
   await setOutage("indexer", true);
-  const isolated = await productionPage(browser, url);
+  const isolated = await productionPage(browser, url, { fixture });
   await isolated.getByRole("button", { name: "Create a wallet" }).waitFor();
   await flows.restoreWallet(isolated, seed).catch(() => undefined);
   await isolated.locator('.sync[data-state="failed"]').waitFor();
   await setOutage("indexer", false);
   report("missing chain history is reported");
 
-  await checkOutages({
-    openPage: (stellar) => productionPage(browser, url, { extension, stellar }),
-    servers: () => stellarServers(deployment, FIXTURE_URL),
-    setOutage,
-    report,
-  });
   server.close();
 }
 
-async function checkAccounts(browser, url) {
-  const page = await productionPage(browser, url);
+const recoveryGroup = (checks) => async (browser, { extension }) => {
+  const fixture = await startFixture();
+  const server = await serveDistribution();
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  await checks({
+    openPage: (stellar) => productionPage(browser, url, { fixture, extension, stellar }),
+    servers: fixture.servers,
+    setOutage: fixture.setOutage,
+    report,
+  });
+  server.close();
+};
+
+async function checkAccounts(browser) {
+  const fixture = await startFixture();
+  const server = await serveDistribution();
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  const page = await productionPage(browser, url, { fixture });
   const seed = await flows.createWallet(page);
   await flows.useFaucet(page);
   const account = await flows.newAccount(page);
   assert.match(account, /^G[A-Z2-7]{55}$/);
   await flows.accountHolds(page, account, "Not funded yet");
-  assert.ok(await flows.accountRow(page).getByRole("button", { name: "Shield back" }).isDisabled());
+  assert.ok(await page.getByRole("button", { name: "Shield back", exact: true }).isDisabled());
   await flows.moveAccount(page, account, "Fund", "2");
-  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await flows.reviewButton(page).click();
   await page.getByText("Use at least 5 XLM").waitFor();
+  assert.equal(await page.getByRole("dialog").count(), 0);
   await flows.amount(page, "20");
   await checkAccessibility(page, "accounts");
   const funding = await flows.review(page);
@@ -254,7 +301,7 @@ async function checkAccounts(browser, url) {
   report("a new disposable account is created by funding it from the sealed balance");
 
   await flows.moveAccount(page, account, "Shield back", "19.9");
-  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await flows.reviewButton(page).click();
   await page.getByText(/You can shield at most 18\.\d+ XLM/).waitFor();
   await page.getByRole("button", { name: "Close" }).click();
   await flows.moveAccount(page, account, "Shield back");
@@ -262,7 +309,8 @@ async function checkAccounts(browser, url) {
   assert.equal(await flows.balance(page, "XLM"), 98.898);
   report("the account shields its money back with its own key and keeps its reserve");
 
-  await flows.accountRow(page).getByRole("button", { name: "Export key" }).click();
+  await flows.openAccount(page, account);
+  await page.getByRole("button", { name: "Export key" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Passphrase").fill("wrong");
   await dialog.getByRole("button", { name: "Show key" }).click();
@@ -276,24 +324,168 @@ async function checkAccounts(browser, url) {
   assert.notEqual(unused, account);
   await page.reload();
   await flows.unlock(page);
-  await flows.pick(page, "Accounts");
-  assert.equal(await page.locator("[data-account]").count(), 2);
+  assert.equal(await (await flows.accounts(page)).count(), 2);
 
-  const restored = await productionPage(browser, url);
+  const restored = await productionPage(browser, url, { fixture });
   await flows.restoreWallet(restored, seed);
-  await flows.pick(restored, "Accounts");
-  assert.equal(await restored.locator("[data-account]").count(), 1);
-  assert.equal(await flows.accountRow(restored).getAttribute("data-account"), account);
+  const found = await flows.accounts(restored);
+  assert.equal(await found.count(), 1);
+  assert.equal(await found.first().getAttribute("data-account"), account);
   assert.equal(await flows.newAccount(restored), unused);
   report("the exported key opens the account, and the seed alone finds funded accounts again");
-  await page.context().close();
-  await restored.context().close();
+  server.close();
+}
+
+function priceAmounts(calls) {
+  return calls
+    .filter(({ body }) => body.method === "simulateTransaction")
+    .map(({ body }) => TransactionBuilder.fromXDR(body.params.transaction, deployment.network_passphrase).operations[0].func.invokeContract)
+    .filter(({ functionName }) => functionName.toString() === PRICE_FUNCTION)
+    .map(({ args }) => scValToNative(args[0]));
+}
+
+async function checkOverviewPrice(page, stellar) {
+  const priced = deployment.assets.find(({ code }) => code === "TUSDC");
+  const one = 10n ** BigInt(priced.decimals);
+  const assets = await flows.overview(page);
+  const shown = (await assets.locator(`[data-balance="${priced.code}"]`).textContent()).replaceAll(" ", "");
+  const [whole, fraction = ""] = shown.split(".");
+  const held = BigInt(whole + fraction.padEnd(priced.decimals, "0"));
+  assert.ok(held > 0n && held !== one, "the wallet needs a balance that differs from one token");
+  await flows.pick(page, "Activity");
+  const since = stellar.calls.length;
+  await flows.pick(page, "Overview");
+  await page.getByText(/^Estimate: TUSDC at the swap price of 1 TUSDC/).waitFor();
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await page.locator('button[aria-label="Refresh"]:enabled').waitFor();
+  await page.getByText(/^Estimate: TUSDC/).waitFor();
+  const asked = priceAmounts(stellar.calls.slice(since));
+  assert.ok(asked.includes(one), "the overview asked for no price");
+  assert.deepEqual(
+    asked.filter((units) => units !== one && units !== one / PRICE_REFERENCE_DIVISOR),
+    [],
+    "the overview asked the price server for another amount",
+  );
+  report("the overview asks the price server for one whole token and its fixed reference amount, never for the balance");
+}
+
+async function checkSendRefusals(page, ownAddress, otherAddress) {
+  await flows.transfer(page, { value: "1", address: ownAddress });
+  await page.getByText("This is your own address.").waitFor();
+  assert.ok(await page.getByRole("button", { name: "Enter another recipient", exact: true }).isDisabled());
+  await flows.recipient(page).press("Enter");
+  assert.equal(await page.getByRole("dialog").count(), 0);
+  report("Send refuses the wallet's own address");
+
+  await flows.recipient(page).fill(otherAddress);
+  await page.getByLabel("Memo, only the recipient can read it").fill("lunch");
+  await flows.recipient(page).fill(deployment.admin);
+  await page.getByText("A public payment cannot carry your memo").waitFor();
+  assert.ok(await page.getByRole("button", { name: "Remove the memo", exact: true }).isDisabled());
+  await page.locator("[data-amount]").press("Enter");
+  assert.equal(await page.getByRole("dialog").count(), 0);
+  await checkAccessibility(page, "public payment with a memo");
+  await page.getByRole("button", { name: "Remove memo", exact: true }).click();
+  assert.ok(await page.getByRole("button", { name: "Review public payment", exact: true }).isEnabled());
+  report("Send blocks a public payment while a memo is present");
+}
+
+async function atPage(page, name, hash) {
+  await flows.heading(page, name);
+  assert.equal(new URL(page.url()).hash, hash);
+  assert.ok((await page.title()).startsWith(name));
+}
+
+async function checkPageKept(page) {
+  for (const name of PAGE_HEADINGS) {
+    await flows.pick(page, name);
+    const { hash } = new URL(page.url());
+    await page.getByRole("button", { name: "Lock", exact: true }).click();
+    await flows.unlock(page);
+    await atPage(page, name, hash);
+  }
+  report("every page is kept across lock and unlock");
+
+  const account = await flows.newAccount(page);
+  await flows.openAccount(page, account);
+  await atPage(page, "Accounts", "#accounts/1");
+  await page.reload();
+  await flows.unlock(page);
+  await atPage(page, "Accounts", "#accounts/1");
+  await page.locator(".account-details code", { hasText: account }).waitFor();
+  await flows.pick(page, "Swap");
+  await page.reload();
+  await flows.unlock(page);
+  await atPage(page, "Swap", "#swap");
+  report("the page and the account on it are kept across a reload");
+
+  await flows.pick(page, "Send");
+  await flows.pick(page, "Settings");
+  await page.goBack();
+  await atPage(page, "Send", "#send");
+  await page.goBack();
+  await atPage(page, "Swap", "#swap");
+  await page.goForward();
+  await atPage(page, "Send", "#send");
+  report("the back button returns to the page before");
+  return account;
+}
+
+async function checkNoAddressInUrl(page, account) {
+  const visited = [];
+  page.on("framenavigated", (frame) => visited.push(frame.url()));
+  await flows.moveAccount(page, account, "Fund", "6");
+  await flows.finish(await flows.review(page), "Prove and fund", /^Funded/);
+  await flows.accountHolds(page, account, "XLM");
+  await flows.pick(page, "Shield");
+  await page.getByRole("button", { name: /^Account 1\b/ }).click();
+  await page.locator("[data-amount]").waitFor();
+  await flows.publicSource(page);
+  await flows.connectButton(page).click();
+  await page.locator(".account-row").waitFor();
+  await flows.pick(page, "Receive");
+  await page.getByRole("button", { name: "Public", exact: true }).click();
+  await page.locator(".receive-address").waitFor();
+  await flows.payOut(page, { value: "1", payee: deployment.admin });
+  await flows.overview(page);
+  await page.locator(".accounts-card").getByRole("link", { name: "Account 1", exact: true }).click();
+  await page.locator(".account-details code", { hasText: account }).waitFor();
+  assert.ok(visited.length > 5);
+  for (const url of visited) assert.doesNotMatch(url, ADDRESS_IN_URL, "an account address is in the URL");
+  report("no account address reaches the URL from the account, shield, receive, unshield and overview pages");
+}
+
+async function checkPages(browser, { extension }) {
+  const fixture = await startFixture();
+  const server = await serveDistribution();
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  const other = await productionPage(browser, url, { fixture });
+  await flows.createWallet(other);
+  await flows.pick(other, "Receive");
+  const [download] = await Promise.all([other.waitForEvent("download"), other.getByRole("button", { name: "Save as file" }).click()]);
+  const otherAddress = readFileSync(await download.path(), "utf8");
+
+  const stellar = fixture.servers();
+  const page = await productionPage(browser, url, { fixture, extension, stellar });
+  await flows.createWallet(page);
+  await flows.useFaucet(page);
+  await flows.quoteSwap(page, "25");
+  await flows.finish(await flows.review(page), "Prove and swap", /^You bought/);
+  await flows.pick(page, "Receive");
+  const [own] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Save as file" }).click()]);
+
+  await checkOverviewPrice(page, stellar);
+  await checkSendRefusals(page, readFileSync(await own.path(), "utf8"), otherAddress);
+  const account = await checkPageKept(page);
+  await checkNoAddressInUrl(page, account);
+  server.close();
 }
 
 async function checkConnections(browser) {
+  const fixture = await startFixture();
   const server = await serveDistribution();
   const url = `http://127.0.0.1:${server.address().port}/`;
-  const wallet = await productionPage(browser, url, { hasApps: true });
+  const wallet = await productionPage(browser, url, { fixture, hasApps: true });
   const capture = (page, name) => page.screenshot({ path: join(SCREENSHOTS, `${name}.png`), fullPage: true });
   await checkConnect({ context: wallet.context(), wallet, url, directory: PACKAGE, deployment, checkAccessibility, watchErrors, capture, report });
   await wallet.context().close();
@@ -301,16 +493,12 @@ async function checkConnections(browser) {
 }
 
 async function checkRelayedConnections(browser) {
-  const built = spawnSync("bunx", ["vite", "build", "--logLevel", "warn", "--outDir", DIST_WITH_LOCAL_RELAY, "--emptyOutDir"], {
-    cwd: PACKAGE,
-    env: { ...process.env, WEB_WALLETCONNECT_RELAY: `ws://${RELAY_ADDRESS}` },
-    encoding: "utf8",
-  });
-  assert.equal(built.status, 0, built.stderr);
+  const fixture = await startFixture();
+  await build(DIST_WITH_LOCAL_RELAY, { WEB_WALLETCONNECT_RELAY: `ws://${RELAY_ADDRESS}` });
   start("bun", ["dev/relay.ts"]);
   await reachable(`http://${RELAY_ADDRESS}`);
   const server = await serveDistribution(DIST_WITH_LOCAL_RELAY);
-  const wallet = await productionPage(browser, `http://127.0.0.1:${server.address().port}/`, { hasApps: true });
+  const wallet = await productionPage(browser, `http://127.0.0.1:${server.address().port}/`, { fixture, hasApps: true });
   await flows.createWallet(wallet);
   const capture = (page, name) => page.screenshot({ path: join(SCREENSHOTS, `${name}.png`), fullPage: true });
   await checkWalletConnect({ context: wallet.context(), wallet, deployment, checkAccessibility, watchErrors, capture, report });
@@ -318,12 +506,7 @@ async function checkRelayedConnections(browser) {
   server.close();
 }
 
-async function fillWithdrawal(page, asset) {
-  await flows.pick(page, "Withdraw");
-  await page.getByRole("combobox").first().selectOption({ label: asset });
-  await flows.amount(page, "1");
-  await page.getByLabel("To Stellar account").fill(deployment.admin);
-}
+const fillWithdrawal = (page, asset) => flows.payOut(page, { asset, value: "1", payee: deployment.admin });
 
 async function startWithdrawal(page) {
   await fillWithdrawal(page, "XLM");
@@ -332,7 +515,7 @@ async function startWithdrawal(page) {
   return dialog;
 }
 
-async function checkUncertainSpends(alice, bob) {
+async function checkUncertainSpends({ url, setOutage }, alice, bob) {
   await setOutage("late", true);
   const late = await startWithdrawal(bob);
   await late.getByRole("heading", { name: /^Withdrawn/ }).waitFor({ timeout: 30_000 });
@@ -345,12 +528,14 @@ async function checkUncertainSpends(alice, bob) {
   await waiting.getByRole("heading", { name: "Waiting, not confirmed" }).waitFor({ timeout: 30_000 });
   await waiting.getByRole("button", { name: "Close" }).click();
   await fillWithdrawal(alice, "TUSDC");
-  await alice.getByRole("button", { name: "Review", exact: true }).click();
+  await flows.reviewButton(alice).click();
   await alice.getByText("An earlier transaction was sent and may still land.").waitFor();
   await alice.getByRole("button", { name: "Close" }).click();
   await setOutage("submit", false);
-  await fetch(`${FIXTURE_URL}/expire`, { method: "POST" });
-  await alice.locator(".balances").getByText(/waiting until ledger/).waitFor({ state: "detached", timeout: 30_000 });
+  const assets = await flows.overview(alice);
+  await assets.getByText(/waiting until ledger/).waitFor();
+  await fetch(`${url}/expire`, { method: "POST" });
+  await assets.getByText(/waiting until ledger/).waitFor({ state: "detached", timeout: 30_000 });
   report("another spend waits until the earlier one can no longer land");
 
   await setOutage("nullifiers", true);
@@ -361,21 +546,22 @@ async function checkUncertainSpends(alice, bob) {
   report("a spend whose outputs are in the pool counts as executed whatever nullifiers the indexer names");
 }
 
-async function checkPendingFaucet(browser, url) {
-  const page = await productionPage(browser, url);
+async function checkPendingFaucet(browser, url, fixture) {
+  const { setOutage } = fixture;
+  const page = await productionPage(browser, url, { fixture });
   const inners = [];
   page.on("request", (request) => {
     if (request.method() === "POST" && new URL(request.url()).port === "8703") inners.push(JSON.parse(request.postData()).inner);
   });
   await flows.createWallet(page);
   await setOutage("faucetAnswer", true);
-  await page.getByRole("button", { name: "Get 100 test XLM" }).click();
+  await flows.faucetButton(page).click();
   const dialog = page.getByRole("dialog");
   await dialog.locator('.steps li[data-state="now"]', { hasText: "The faucet signs" }).waitFor();
   await page.reload();
   await flows.unlock(page);
   await page.getByText("You asked for 100 XLM.").waitFor();
-  assert.equal(await page.getByRole("button", { name: "Get 100 test XLM" }).count(), 0);
+  assert.equal(await flows.faucetButton(page).count(), 0);
   await checkAccessibility(page, "pending faucet request");
   await page.getByRole("button", { name: "Ask again" }).click();
   await dialog.getByText("The faucet has not confirmed the deposit.").waitFor({ timeout: 30_000 });
@@ -385,30 +571,35 @@ async function checkPendingFaucet(browser, url) {
   await dialog.getByRole("button", { name: "Done" }).click();
   assert.equal(await flows.balance(page, "XLM"), 100);
   assert.ok(inners.length > 2 && new Set(inners).size === 1, "a repeated faucet request used another inner");
-  await flows.pick(page, "Deposit");
-  await page.getByRole("button", { name: "Get 100 test XLM" }).waitFor();
+  await flows.pick(page, "Shield");
+  await flows.faucetButton(page).waitFor();
   report("a faucet request survives a reload and a silent faucet, and repeats the same deposit");
 }
 
 async function checkFaucet(browser) {
+  const fixture = await startFixture();
+  const { setOutage } = fixture;
   const server = await serveDistribution();
   const url = `http://127.0.0.1:${server.address().port}/`;
-  const page = await productionPage(browser, url);
+  const page = await productionPage(browser, url, { fixture });
   await flows.createWallet(page);
   await page.getByText("Public: the faucet's account").waitFor();
-  assert.ok(await page.getByRole("button", { name: "Review", exact: true }).evaluate((button) => button.classList.contains("secondary")));
+  assert.ok(await flows.faucetButton(page).evaluate((button) => button.classList.contains("primary")));
+  assert.equal(await flows.reviewButton(page).count(), 0);
   await checkAccessibility(page, "empty wallet");
   await flows.useFaucet(page);
   assert.equal(await flows.balance(page, "XLM"), 100);
   assert.equal(await page.locator(".faucet").count(), 0);
+  await flows.pick(page, "Shield");
+  assert.ok(await flows.faucetButton(page).evaluate((button) => button.classList.contains("secondary")));
   await flows.quoteSwap(page, "25");
   await flows.finish(await flows.review(page), "Prove and swap", /^You bought/);
   assert.equal(await flows.balance(page, "XLM"), 75);
   report("a new wallet gets 100 XLM from the faucet with one click and swaps from it");
 
-  await flows.pick(page, "Deposit");
+  await flows.pick(page, "Shield");
   await setOutage("faucetLimit", true);
-  const button = page.getByRole("button", { name: "Get 100 test XLM" });
+  const button = flows.faucetButton(page);
   await button.click();
   await page.getByText("The faucet has reached its limit for now.").waitFor();
   assert.equal(await flows.balance(page, "XLM"), 75);
@@ -417,7 +608,7 @@ async function checkFaucet(browser) {
   await page.getByRole("dialog").getByRole("heading", { name: "Received 100 XLM" }).waitFor();
   await page.getByRole("button", { name: "Done" }).click();
   assert.equal(await flows.balance(page, "XLM"), 175);
-  await flows.pick(page, "Deposit");
+  await flows.pick(page, "Shield");
   await button.waitFor();
   await setOutage("faucet", true);
   await button.click();
@@ -426,24 +617,24 @@ async function checkFaucet(browser) {
   await page.getByRole("button", { name: "Close" }).click();
   report("the faucet's limit and outage are explained, and a second deposit works");
 
-  await checkPendingFaucet(browser, url);
+  await checkPendingFaucet(browser, url, fixture);
 
-  const alone = await productionPage(browser, url, { hasFaucet: false });
+  const alone = await productionPage(browser, url, { fixture, hasFaucet: false });
   await flows.createWallet(alone);
   await alone.getByText("The faucet is not running or cannot be reached.").waitFor();
-  await alone.getByRole("button", { name: /^Connect/ }).waitFor();
+  await flows.publicSource(alone);
+  await flows.connectButton(alone).waitFor();
   server.close();
-  const built = spawnSync("bunx", ["vite", "build", "--logLevel", "warn", "--outDir", DIST_WITHOUT_FAUCET, "--emptyOutDir"], {
-    cwd: PACKAGE,
-    env: { ...process.env, WEB_FAUCET_URL: "" },
-    encoding: "utf8",
-  });
-  assert.equal(built.status, 0, built.stderr);
+  await build(DIST_WITHOUT_FAUCET, { WEB_FAUCET_URL: "" });
   assert.doesNotMatch(readFileSync(join(DIST_WITHOUT_FAUCET, "index.html"), "utf8"), /8703/);
   const hidden = await serveDistribution(DIST_WITHOUT_FAUCET);
-  const without = await productionPage(browser, `http://127.0.0.1:${hidden.address().port}/`);
+  const without = await productionPage(browser, `http://127.0.0.1:${hidden.address().port}/`, { fixture });
   await flows.createWallet(without);
-  await without.getByRole("button", { name: /^Connect/ }).waitFor();
+  assert.equal(await without.locator(".faucet").count(), 0);
+  await flows.pick(without, "Shield");
+  assert.equal(await without.locator(".faucet").count(), 0);
+  await flows.publicSource(without);
+  await flows.connectButton(without).waitFor();
   assert.equal(await without.locator(".faucet").count(), 0);
   hidden.close();
   report("a faucet that is not running is explained, and a build without a faucet has no button");
@@ -456,6 +647,7 @@ async function checkTestnet(browser) {
   page.on("request", (request) => assert.doesNotMatch(request.postData() ?? "", /"method":"sendTransaction"/));
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await flows.createWallet(page);
+  await flows.pick(page, "Activity");
   await page.getByRole("radio", { name: "What everyone sees" }).check();
   const entries = await page.locator(".record li").count();
   assert.ok(entries > 0, "the testnet pool has no history");
@@ -467,63 +659,198 @@ async function checkTestnet(browser) {
   report(`read-only on the real testnet pool: ${entries} events match its root, 1 XLM quotes ${price}`);
 }
 
-async function capture(page, name, theme, size) {
-  await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-  assert.ok(overflow <= 0, `${name} scrolls sideways by ${overflow} pixels`);
-  await page.screenshot({ path: join(SCREENSHOTS, `${name}-${size}-${theme}.png`), fullPage: true });
-}
-
-async function captureAll(page, name) {
-  for (const [size, viewport] of [["desktop", DESKTOP], ["phone", PHONE]]) {
+async function inspect(page, name) {
+  for (const [size, viewport, isAudited] of [["desktop", DESKTOP, true], ["phone", PHONE, true], ["small-phone", SMALL_PHONE, false]]) {
     await page.setViewportSize(viewport);
-    for (const theme of ["light", "dark"]) await capture(page, name, theme, size);
+    for (const theme of THEMES) {
+      await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      assert.ok(overflow <= 0, `${name} scrolls sideways by ${overflow} pixels at ${viewport.width} px, ${theme}`);
+      await page.screenshot({ path: join(SCREENSHOTS, `${name}-${size}-${theme}.png`), fullPage: true });
+      if (isAudited) await checkAccessibility(page, `${name} at ${viewport.width} px, ${theme}`);
+    }
   }
   await page.setViewportSize(DESKTOP);
 }
 
+async function inspectSend(page, account) {
+  await flows.pick(page, "Send");
+  await inspect(page, "send-asset");
+  await flows.chooseAsset(page, "XLM");
+  await inspect(page, "send-details");
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await flows.pick(page, "Receive");
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Save as file" }).click()]);
+  await flows.transfer(page, { value: "1", address: readFileSync(await download.path(), "utf8") });
+  await page.getByText("This is your own address.").waitFor();
+  await inspect(page, "send-own-address");
+  await flows.recipient(page).fill(account);
+  await page.getByRole("button", { name: "Review public payment", exact: true }).waitFor();
+  await inspect(page, "send-public");
+}
+
+async function inspectMoves(page) {
+  await flows.pick(page, "Shield");
+  await inspect(page, "shield-source");
+  await flows.publicSource(page);
+  await page.locator(".account-row").waitFor();
+  await inspect(page, "shield-asset");
+  await flows.chooseAsset(page, "XLM");
+  await inspect(page, "shield-details");
+  await flows.pick(page, "Unshield");
+  await inspect(page, "unshield-asset");
+  await flows.chooseAsset(page, "XLM");
+  await inspect(page, "unshield-details");
+  await flows.pick(page, "Receive");
+  await inspect(page, "receive-private");
+  await page.getByRole("button", { name: "Public", exact: true }).click();
+  await page.locator(".receive-address").waitFor();
+  await inspect(page, "receive-public");
+}
+
+async function inspectAccounts(page) {
+  await flows.accounts(page);
+  await page.locator(".account-new").click();
+  await page.getByRole("button", { name: "Create account", exact: true }).waitFor();
+  await inspect(page, "account-create");
+  const account = await flows.newAccount(page);
+  await flows.moveAccount(page, account, "Fund", "10");
+  await inspect(page, "account-detail");
+  await flows.finish(await flows.review(page), "Prove and fund", /^Funded/);
+  await flows.accounts(page);
+  await inspect(page, "accounts");
+  return account;
+}
+
+async function inspectMenu(page) {
+  await page.setViewportSize(PHONE);
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
+  for (const theme of THEMES) {
+    await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
+    await page.screenshot({ path: join(SCREENSHOTS, `menu-phone-${theme}.png`) });
+    await checkAccessibility(page, `menu at ${PHONE.width} px, ${theme}`);
+  }
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
+  await page.setViewportSize(DESKTOP);
+}
+
 async function checkFixtureMode(browser) {
-  start("bunx", ["vite", "--mode", "fixture", "--strictPort"]);
+  const fixture = await startFixture();
+  start(join(PACKAGE, "node_modules/.bin/vite"), ["--mode", "fixture", "--port", String(DEVELOPMENT_PORT), "--strictPort"], { FIXTURE_PORT: String(fixture.port) });
   await reachable(DEVELOPMENT_URL);
-  const context = await browser.newContext({ viewport: DESKTOP });
+  const context = await browser.newContext({ viewport: DESKTOP, reducedMotion: "reduce" });
   const page = await context.newPage();
   watchErrors(page);
+  watchAddresses(page);
   await page.goto(DEVELOPMENT_URL);
   await page.getByText("Fixture mode.").waitFor();
-  await captureAll(page, "landing");
+  await inspect(page, "landing");
+  await page.getByRole("button", { name: "Restore from a seed" }).click();
+  await inspect(page, "restore");
+  await page.getByRole("button", { name: "Cancel" }).click();
   await page.getByRole("button", { name: "Create a wallet" }).click();
   await page.locator(".seed").waitFor();
-  await captureAll(page, "backup");
+  await inspect(page, "backup");
   await page.getByRole("button", { name: "Cancel" }).click();
   await flows.createWallet(page);
-  await page.getByRole("button", { name: "Get 100 test XLM" }).waitFor();
-  await captureAll(page, "empty");
+  await flows.faucetButton(page).waitFor();
+  await inspect(page, "empty");
+  await page.getByRole("button", { name: "Lock", exact: true }).click();
+  await inspect(page, "unlock");
+  await flows.unlock(page);
   await flows.useFaucet(page);
   await flows.deposit(page, "100");
   await flows.quoteSwap(page, "25");
-  await captureAll(page, "swap");
+  await inspect(page, "swap");
   const dialog = await flows.review(page);
   await dialog.getByRole("button", { name: "Prove and swap" }).waitFor();
-  await captureAll(page, "review");
+  await inspect(page, "review");
   await dialog.getByRole("button", { name: "Prove and swap" }).click();
   await dialog.getByRole("heading", { name: /^You bought/ }).waitFor();
-  await captureAll(page, "done");
+  await inspect(page, "done");
   await dialog.getByRole("button", { name: "Done" }).click();
-  await setOutage("submit", true);
+  await fixture.setOutage("submit", true);
   await flows.quoteSwap(page, "3");
   const refused = await flows.review(page);
   await refused.getByRole("button", { name: "Prove and swap" }).click();
   await refused.getByRole("heading", { name: "Waiting, not confirmed" }).waitFor();
-  await captureAll(page, "waiting");
-  await setOutage("submit", false);
+  await inspect(page, "waiting");
+  await fixture.setOutage("submit", false);
   await flows.finish(refused, "Send the same proof again", /^You bought/);
-  await flows.moveAccount(page, await flows.newAccount(page), "Fund", "10");
-  await captureAll(page, "accounts");
-  await flows.pick(page, "Send");
+  const account = await inspectAccounts(page);
+  await inspectSend(page, account);
+  await inspectMoves(page);
+  await flows.overview(page);
+  await page.getByText(/^Estimate: TUSDC/).waitFor();
+  await inspect(page, "overview");
+  await page.getByRole("navigation", { name: "Overview views" }).getByRole("link", { name: "Activity" }).click();
+  await page.locator(".record").waitFor();
+  await inspect(page, "overview-activity");
+  await flows.pick(page, "Activity");
+  await inspect(page, "activity");
   await page.getByRole("radio", { name: "What everyone sees" }).check();
-  await captureAll(page, "record");
+  await inspect(page, "record");
+  await flows.pick(page, "Settings");
+  await inspect(page, "settings");
+  await inspectMenu(page);
   await context.close();
-  report("fixture mode is labelled in the interface");
+  report("fixture mode is labelled in the interface, and every page passes the axe and width checks, light and dark");
+}
+
+const GROUPS = {
+  recovery: recoveryGroup(checkServerOutages),
+  delivery: recoveryGroup(checkDeliveries),
+  connections: checkConnections,
+  relayed: checkRelayedConnections,
+  production: checkProduction,
+  accounts: checkAccounts,
+  pages: checkPages,
+  faucet: checkFaucet,
+  fixture: checkFixtureMode,
+};
+const CONNECT_GROUPS = ["connections", "relayed"];
+
+function chosenGroups() {
+  const only = process.argv.find((argument) => argument.startsWith(ONLY_FLAG));
+  const names = only ? only.slice(ONLY_FLAG.length).split(",") : process.argv.includes(CONNECT_FLAG) ? CONNECT_GROUPS : Object.keys(GROUPS);
+  for (const name of names) assert.ok(Object.hasOwn(GROUPS, name), `there is no check group ${name}`);
+  return names;
+}
+
+async function runGroup(browser, name, check, shared) {
+  const contexts = [];
+  const tracked = {
+    newContext: async (options) => {
+      const context = await browser.newContext(options);
+      contexts.push(context);
+      return context;
+    },
+  };
+  const started = performance.now();
+  try {
+    await check(tracked, shared);
+    console.log(`-- ${name} passed in ${((performance.now() - started) / 1_000).toFixed(0)} s`);
+    return true;
+  } catch (error) {
+    const pages = contexts.flatMap((context) => context.pages()).filter((page) => !page.isClosed());
+    for (const [index, page] of pages.entries()) await page.screenshot({ path: join(SCREENSHOTS, `failure-${name}-${index}.png`) }).catch(() => undefined);
+    console.error(`-- ${name} failed after ${((performance.now() - started) / 1_000).toFixed(0)} s\n${error.stack ?? error}`);
+    return false;
+  } finally {
+    await Promise.all(contexts.map((context) => context.close().catch(() => undefined)));
+  }
+}
+
+async function runGroups(browser, names, shared) {
+  const waiting = [...names];
+  const failed = [];
+  const work = async () => {
+    for (let name = waiting.shift(); name !== undefined; name = waiting.shift()) {
+      if (!(await runGroup(browser, name, GROUPS[name], shared))) failed.push(name);
+    }
+  };
+  await Promise.all(Array.from({ length: CONCURRENT_GROUPS }, work));
+  return failed;
 }
 
 rmSync(SCREENSHOTS, { recursive: true, force: true });
@@ -531,23 +858,15 @@ mkdirSync(SCREENSHOTS, { recursive: true });
 let browser;
 try {
   checkBundle();
-  await Promise.all([FIXTURE_URL, DEVELOPMENT_URL, `http://${RELAY_ADDRESS}`].map(assertFree));
-  start("bun", ["dev/server.ts"]);
-  await reachable(`${FIXTURE_URL}/v1/status`);
+  await Promise.all([DEVELOPMENT_URL, `http://${RELAY_ADDRESS}`].map(assertFree));
+  const shared = { extension: await bundleExtension() };
   browser = await chromium.launch({ channel: "chrome", headless: true });
-  await checkConnections(browser);
-  await checkRelayedConnections(browser);
-  if (!process.argv.includes(CONNECT_FLAG)) {
-    await checkProduction(browser);
-    await checkFaucet(browser);
-    await checkFixtureMode(browser);
-  }
+  const failed = await runGroups(browser, chosenGroups(), shared);
   if (process.argv.includes(LIVE_FLAG)) await checkTestnet(browser);
   assert.deepEqual(pageErrors, [], "the browser console has errors");
+  assert.deepEqual(failed, [], "check groups failed");
   console.log(`screenshots in ${SCREENSHOTS}`);
 } catch (error) {
-  const pages = browser?.contexts().flatMap((context) => context.pages()) ?? [];
-  for (const [index, page] of pages.entries()) await page.screenshot({ path: join(SCREENSHOTS, `failure-${index}.png`) });
   console.error(pageErrors.join("\n"));
   throw error;
 } finally {

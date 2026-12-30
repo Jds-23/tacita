@@ -90,7 +90,7 @@ async function spend(page, name, action, outcome) {
 async function waitUntilSpendable(page) {
   for (let attempt = 0; attempt < RESTORE_ATTEMPTS; attempt += 1) {
     await flows.quoteSwap(page, swapAmount);
-    await page.getByRole("button", { name: "Review", exact: true }).click();
+    await flows.reviewButton(page).click();
     const dialog = page.getByRole("dialog");
     const answer = await dialog.getByRole("button", { name: "Prove and swap" }).or(dialog.getByText(RESTORED)).innerText({ timeout: LAND_TIMEOUT });
     await dialog.getByRole("button", { name: "Close" }).click();
@@ -101,7 +101,7 @@ async function waitUntilSpendable(page) {
 }
 
 async function fundFromFaucet(page) {
-  const button = page.getByRole("button", { name: "Get 100 test XLM" });
+  const button = flows.faucetButton(page);
   await button.waitFor();
   await capture(page, "faucet-empty-wallet");
   const start = performance.now();
@@ -150,7 +150,7 @@ async function run(browser) {
     await flows.createWallet(alice);
     await fundFromFaucet(alice);
   }
-  await alice.locator(".balances").waitFor();
+  await alice.locator(".assets").waitFor();
   const before = { XLM: await flows.balance(alice, "XLM"), TUSDC: await flows.balance(alice, "TUSDC") };
   console.log(`ok wallet ready after ${seconds(opened)}: ${before.XLM} XLM, ${before.TUSDC} TUSDC`);
   await capture(alice, "wallet");
@@ -165,14 +165,13 @@ async function run(browser) {
 
   const bob = await openPage(browser);
   await flows.createWallet(bob);
+  await flows.pick(bob, "Receive");
   const [download] = await Promise.all([bob.waitForEvent("download"), bob.getByRole("button", { name: "Save as file" }).click()]);
   const address = readFileSync(await download.path(), "utf8");
-  await flows.pick(alice, "Send");
-  await flows.amount(alice, sendAmount);
-  await alice.getByLabel("Recipient's private address").fill(address);
-  await alice.getByLabel("Memo, only the recipient can read it").fill(MEMO);
+  await flows.transfer(alice, { value: sendAmount, address, memo: MEMO });
   await alice.locator(".identity").waitFor();
   const start = await spend(alice, "transfer", "Prove and send", /^Sent/);
+  await flows.pick(bob, "Activity");
   await bob.getByText(`Received ${sendAmount} XLM`).waitFor({ timeout: LAND_TIMEOUT });
   await bob.getByText(`Memo: ${MEMO}`).waitFor();
   assert.equal(await flows.balance(bob, "XLM"), Number(sendAmount));
@@ -182,11 +181,10 @@ async function run(browser) {
   await useAccount(alice);
 
   if (!payee) return console.log("ok no WEB_LIVE_PAYEE, so nothing is withdrawn");
-  await flows.pick(alice, "Withdraw");
-  await flows.amount(alice, withdrawAmount);
-  await alice.getByLabel("To Stellar account").fill(payee);
+  await flows.payOut(alice, { value: withdrawAmount, payee });
   await spend(alice, "withdraw", "Prove and withdraw", /^Withdrawn/);
   await capture(alice, "wallet-after-withdraw");
+  await flows.pick(alice, "Activity");
   await alice.getByRole("radio", { name: "What everyone sees" }).check();
   await capture(alice, "public-record");
   console.log(`ok final balance ${await flows.balance(alice, "XLM")} XLM, ${await flows.balance(alice, "TUSDC")} TUSDC, screenshots in ${SCREENSHOTS}`);
@@ -199,7 +197,7 @@ try {
 } catch (error) {
   const pages = browser.contexts().flatMap((context) => context.pages());
   for (const [index, page] of pages.entries()) {
-    if (await page.locator(".balances").isVisible()) await capture(page, `failure-${index}`);
+    if (await page.locator(".shell").isVisible()) await capture(page, `failure-${index}`);
   }
   console.error(String(error?.stack ?? error).replace(SEED_PATTERN, "[seed]"));
   process.exitCode = 1;
