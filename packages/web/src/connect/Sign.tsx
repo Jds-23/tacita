@@ -54,11 +54,13 @@ function Calls({ calls, label }: { calls: readonly ContractCall[]; label: string
 }
 
 const isShown = ({ isNotable }: Detail): boolean => isNotable === true;
+const isFolded = (entry: Detail): boolean => !isShown(entry);
 
 function StepItem({ step, position, level }: { step: Step; position: number; level: Level }) {
   const number = position + 1;
   const Heading = level === 1 ? "h2" : "h3";
   const [line = step.title, ...inner] = step.plain ?? [];
+  const folded = step.details.filter(isFolded);
   return (
     <li data-step={number}>
       <Heading>
@@ -69,10 +71,11 @@ function StepItem({ step, position, level }: { step: Step; position: number; lev
       ))}
       {step.danger !== undefined && <p className="connect-flag">This step has a warning, shown above.</p>}
       {!step.plain && <p className="connect-note">This wallet has no plain words for this step.</p>}
-      {step.details.length + step.calls.length > 0 && (
+      <Details details={step.details.filter(isShown)} />
+      {folded.length + step.calls.length > 0 && (
         <details open={!step.plain}>
           <summary>Details of step {number}</summary>
-          <Details details={step.details} />
+          <Details details={folded} />
           <Calls calls={step.calls} label="Contract calls" />
         </details>
       )}
@@ -147,7 +150,7 @@ export function Sign({ place, level = 1, trust, signer, request, accounts, conne
   const warnings = [...warningsOf(review.steps)];
   const flagged = numbersOf(review.steps, ({ danger }) => danger !== undefined);
   const unexplained = numbersOf(review.steps, ({ plain }) => plain === undefined);
-  const hidden = review.details.filter((entry) => !isShown(entry));
+  const hidden = review.details.filter(isFolded);
   return (
     <section className="sheet stack" aria-label="Signing request">
       <Title level={level}>{TITLES[request.kind]}</Title>
@@ -171,19 +174,19 @@ export function Sign({ place, level = 1, trust, signer, request, accounts, conne
           ))}
         </ul>
       )}
+      <Details details={review.details.filter(isShown)} />
       <ol className="connect-steps" aria-label="Steps">
         {review.steps.map((step, position) => (
           <StepItem key={position} step={step} position={position} level={level} />
         ))}
       </ol>
-      <Details details={review.details.filter(isShown)} />
       {hidden.length > 0 && (
         <details>
           <summary>Details of the whole request</summary>
           <Details details={hidden} />
         </details>
       )}
-      <Decision action={isSigning ? "Signing…" : "Approve"} trust={trust} isBlocked={isSigning || !account} onAccept={approve} onDecline={onDecline}>
+      <Decision action={isSigning ? "Signing…" : "Approve"} trust={trust} isBlocked={isSigning || !account} mustReadAll onAccept={approve} onDecline={onDecline}>
         {flagged.length > 0 && <p className="connect-flag">Read the warning for {stepNames(flagged)} before you approve.</p>}
         {unexplained.length > 0 && <p className="connect-flag">This wallet cannot explain {stepNames(unexplained)}. Read all of it before you approve.</p>}
         {(review.fee !== undefined || review.steps.length > 1) && (

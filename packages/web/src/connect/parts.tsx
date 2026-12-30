@@ -1,8 +1,9 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import "../styles/connect.css";
 import type { Trust } from "./source";
 
 const GUARD_MILLISECONDS = 700;
+const MAXIMUM_COVERED_SHARE = 0.5;
 const WALLET_PAGE = "./";
 const UNSEEN_CHARACTERS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
@@ -37,7 +38,7 @@ interface Guard {
   readonly allows: () => boolean;
 }
 
-function useGuard(): Guard {
+function useGuard(isRead: boolean): Guard {
   const [isReady, setIsReady] = useState(false);
   const shownAt = useRef(performance.now());
   useEffect(() => {
@@ -61,41 +62,89 @@ function useGuard(): Guard {
       window.removeEventListener("focus", restart);
       document.removeEventListener("visibilitychange", restart);
     };
-  }, []);
+  }, [isRead]);
   return { isReady, allows: () => performance.now() - shownAt.current >= GUARD_MILLISECONDS };
+}
+
+function useSeen(end: RefObject<HTMLElement | null>, cover: RefObject<HTMLElement | null>): boolean {
+  const [isSeen, setIsSeen] = useState(false);
+  useEffect(() => {
+    const [marker, bar] = [end.current, cover.current];
+    if (isSeen || !marker || !bar) return;
+    let watching: IntersectionObserver | undefined;
+    const watch = (): void => {
+      watching?.disconnect();
+      const covered = Math.min(bar.offsetHeight, window.innerHeight * MAXIMUM_COVERED_SHARE);
+      watching = new IntersectionObserver((entries) => entries.some(({ isIntersecting }) => isIntersecting) && setIsSeen(true), {
+        rootMargin: `0px 0px -${Math.floor(covered)}px 0px`,
+      });
+      watching.observe(marker);
+    };
+    const resizing = new ResizeObserver(watch);
+    resizing.observe(bar);
+    window.addEventListener("resize", watch);
+    return () => {
+      watching?.disconnect();
+      resizing.disconnect();
+      window.removeEventListener("resize", watch);
+    };
+  }, [isSeen]);
+  return isSeen;
 }
 
 interface DecisionProps {
   readonly action: string;
   readonly trust: Trust;
   readonly isBlocked: boolean;
+  readonly mustReadAll?: boolean;
   readonly onAccept: () => void;
   readonly onDecline: () => void;
   readonly children?: ReactNode;
 }
 
-export function Decision({ action, trust, isBlocked, onAccept, onDecline, children }: DecisionProps) {
-  const { isReady, allows } = useGuard();
+export function Decision({ action, trust, isBlocked, mustReadAll = false, onAccept, onDecline, children }: DecisionProps) {
+  const end = useRef<HTMLParagraphElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  const isSeen = useSeen(end, bar);
+  const isRead = isSeen || !mustReadAll;
+  const { isReady, allows } = useGuard(isRead);
   const [isTrustedAnyway, setIsTrustedAnyway] = useState(false);
   const isRefused = trust === "scam" || (trust === "mismatch" && !isTrustedAnyway);
+  const isUnavailable = isBlocked || isRefused;
+  const goToEnd = (): void => {
+    end.current?.scrollIntoView({ block: "center" });
+    end.current?.focus({ preventScroll: true });
+  };
   return (
-    <div className="connect-bar">
-      {children}
-      {trust === "mismatch" && (
-        <label className="connect-override">
-          <input type="checkbox" checked={isTrustedAnyway} onChange={({ target }) => setIsTrustedAnyway(target.checked)} />
-          I trust this app anyway
-        </label>
+    <>
+      {mustReadAll && (
+        <p ref={end} tabIndex={-1} className="hint connect-end">
+          End of the request
+        </p>
       )}
-      <div className="connect-decision">
-        <button type="button" className="secondary" onClick={onDecline}>
-          Decline
-        </button>
-        <button type="button" className="primary" disabled={!isReady || isBlocked || isRefused} onClick={() => allows() && onAccept()}>
-          {action}
-        </button>
+      <div ref={bar} className="connect-bar">
+        {children}
+        {trust === "mismatch" && (
+          <label className="connect-override">
+            <input type="checkbox" checked={isTrustedAnyway} onChange={({ target }) => setIsTrustedAnyway(target.checked)} />
+            I trust this app anyway
+          </label>
+        )}
+        {!isRead && (
+          <button type="button" className="quiet connect-skip" onClick={goToEnd}>
+            Go to the end of the request
+          </button>
+        )}
+        <div className="connect-decision">
+          <button type="button" className="secondary" onClick={onDecline}>
+            Decline
+          </button>
+          <button type="button" className="primary" disabled={!isRead || !isReady || isUnavailable} onClick={() => allows() && onAccept()}>
+            {isRead || isUnavailable ? action : "Scroll to the end"}
+          </button>
+        </div>
       </div>
-    </div>
+    </>
   );
 }
 

@@ -327,7 +327,7 @@ function describeOperation(
           detail("Sends at most", amount(sendMax, sendAsset)),
           detail("Destination", muxed(destination)),
           detail("Destination receives", amount(destAmount, destAsset)),
-          ...numbered("Through", path.map(asset)),
+          ...numbered("Converted through", path.map(asset)).map((hop) => ({ ...hop, isNotable: true })),
         ],
       };
     }
@@ -340,7 +340,7 @@ function describeOperation(
           detail("Sends", amount(sendAmount, sendAsset)),
           detail("Destination", muxed(destination)),
           detail("Destination receives at least", amount(destMin, destAsset)),
-          ...numbered("Through", path.map(asset)),
+          ...numbered("Converted through", path.map(asset)).map((hop) => ({ ...hop, isNotable: true })),
         ],
       };
     }
@@ -652,7 +652,7 @@ function decodeTransaction(encoded: string, account: string): Decoded {
     describeMemo(content.memo),
     ...describeTimes(content.timeBounds),
     ...(content.conditions ? describeConditions(content.conditions).map((condition) => ({ ...condition, isNotable: true })) : []),
-    detail("Sequence number", content.sequence),
+    notable("Sequence number", content.sequence),
     ...(content.soroban ? describeResources(content.soroban) : []),
     detail("Signatures already present", content.signatures),
   ];
