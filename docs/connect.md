@@ -110,7 +110,7 @@ On Blend's site, wait a few seconds before you open the wallet list, or WalletCo
 2. In Tacita, open Connect, paste the link and press Continue.
 3. Pick a new disposable account and the amount to use, or an account you already have. A new one is created and funded from your sealed balance first.
 4. Approve the connection.
-5. Each later request appears on the Connect page, and the sidebar shows a count. Read it, then approve or decline.
+5. Each later request appears on the Connect page, and the sidebar shows a count. Read it to the end, then approve or decline.
 
 Keep the tab open. Sessions are kept only in memory, so Lock, the idle lock, closing the tab or reloading it ends the session. To continue, copy a new link in the app.
 
@@ -121,9 +121,11 @@ Keep the tab open. Sessions are kept only in memory, so Lock, the idle lock, clo
 
 Sign-and-submit and message signing are not supported. The app must send a signed transaction to the network itself.
 
-One tab serves one app. A request expires after at most five minutes.
+The wallet serves one app at a time. A request expires after at most five minutes.
 
 The name the app shows is its own claim. Tacita shows whether WalletConnect saw the link come from the app's web address. That does not protect you from a page that passes on a link from the real app, so only paste a link you copied in the app yourself.
+
+The WalletConnect library runs in its own worker with an opaque origin: it has no access to the page, the wallet's storage or any key. It passes on the signed statement about the web address, and the page checks its signature, expiry and address itself with the key from `verify.walletconnect.org`. The page cannot check that the statement belongs to this very message, because only the library sees the encrypted message. So a compromised library could reuse a fresh statement made for another message, hide a warning or change what the app asked. It cannot sign anything: you see every request decoded from the exact bytes that are signed.
 
 The app learns one address, the one you pick, with that account's public balance and history, and the signatures you approve. Messages between the app and Tacita are encrypted and pass through the WalletConnect relay. The relay sees your IP address, your browser and system, the wallet's web address, the timing of messages and the project id. It gets a new client id for each connection, but it can link connections made from one IP address. The page also asks `verify.walletconnect.org` for the key that checks where a link came from.
 
