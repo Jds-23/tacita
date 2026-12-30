@@ -15,6 +15,7 @@ import init, {
 import { ACCOUNTS_RECORD, AccountBook } from "./accounts";
 import { PublicAccount } from "./publicAccount";
 import type { FaucetRequest, ProvingStage, PublicEvent, Snapshot, SpendRequest, WalletApi, WorkerRequest, WorkerResponse } from "./protocol";
+import { endLoan, startLoan } from "./loan";
 import { eraseRecords, readRecord, writeRecord } from "./storage";
 import { type Sealed, VAULT_RECORD, type Vault, createVault, openVault, seal, unseal } from "./vault";
 
@@ -70,6 +71,20 @@ async function saveAccounts(): Promise<void> {
   await writeRecord(ACCOUNTS_RECORD, await seal(key, ACCOUNTS_RECORD, String(accounts.count)));
 }
 
+async function savedAccounts(key: CryptoKey): Promise<number> {
+  const saved = await readRecord<Sealed>(ACCOUNTS_RECORD);
+  return saved ? Number(await unseal(key, ACCOUNTS_RECORD, saved)) : 0;
+}
+
+async function lendAccount(address: string, port: MessagePort): Promise<void> {
+  const { accounts, key: vaultKey } = current();
+  const { index, key } = accounts.key(address);
+  const count = await savedAccounts(vaultKey).catch(() => 0);
+  if (index >= count) throw new Error("the wallet in this browser has changed, unlock it again");
+  await startLoan(new Uint8Array(key), port);
+  key.fill(0);
+}
+
 async function discoverAccounts(): Promise<void> {
   if (current().accounts.discover(paidAccounts())) await saveAccounts();
 }
@@ -112,10 +127,8 @@ async function claimWallet(): Promise<void> {
 async function openSession(seed: string, key: CryptoKey, isNew = false): Promise<Snapshot> {
   const wallet = Wallet.fromSeed(poolConfig, seed);
   await claimWallet();
-  const saved = await readRecord<Sealed>(ACCOUNTS_RECORD);
-  const count = saved ? Number(await unseal(key, ACCOUNTS_RECORD, saved)) : 0;
   const root = Accounts.fromSeed(poolConfig, seed);
-  const accounts = new AccountBook(root, count);
+  const accounts = new AccountBook(root, await savedAccounts(key));
   const publicAccount = new PublicAccount(root);
   session = { wallet, key, accounts, publicAccount, preparedDeposit: undefined, chain: undefined, faucetRequest: undefined };
   const chain = await readRecord<Batch>(CHAIN_RECORD);
@@ -255,6 +268,8 @@ const handlers = (enter: (stage: ProvingStage) => void): WalletApi => ({
     await openVault(await storedVault(), passphrase);
     return current().publicAccount.secret();
   },
+  startLoan: lendAccount,
+  endLoan: async () => endLoan(),
 });
 
 const EXPLANATIONS: Partial<Record<string, string>> = {

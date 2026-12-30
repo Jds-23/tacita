@@ -3,7 +3,7 @@ import type { SignRequest } from "../../../connect/src/protocol";
 import { formatUnits } from "../amount";
 import { toHex } from "../chain/events";
 import { assets, blendPools, network } from "../config";
-import type { AuthorizationPreimage } from "../wallet/accounts";
+import type { AuthorizationPreimage } from "../wallet/signing";
 import type { ContractCall, Detail, Review, Step } from "./api";
 import { type BlendReading, readBlend } from "./blend";
 import { InvalidRequest } from "./channel";

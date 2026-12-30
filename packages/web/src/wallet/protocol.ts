@@ -71,6 +71,8 @@ export interface WalletApi {
   revealAccount(address: string, passphrase: string): Promise<string>;
   signPublicDeposit(envelope: string): Promise<string>;
   revealPublicAccount(passphrase: string): Promise<string>;
+  startLoan(address: string, port: MessagePort): Promise<void>;
+  endLoan(): Promise<void>;
 }
 
 export type Method = keyof WalletApi;

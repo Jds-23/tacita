@@ -26,18 +26,22 @@ export class WalletWorker {
     return this.#send("prove", parameters, onStage) as ReturnType<WalletApi["prove"]>;
   }
 
+  lend(address: string, port: MessagePort): Promise<void> {
+    return this.#send("startLoan", [address, port], undefined, [port]) as Promise<void>;
+  }
+
   close(reason: string): void {
     this.#worker.terminate();
     for (const { reject } of this.#pending.values()) reject(new Error(reason));
     this.#pending.clear();
   }
 
-  #send(method: Method, parameters: unknown[], onStage?: StageListener): Promise<unknown> {
+  #send(method: Method, parameters: unknown[], onStage?: StageListener, transfer: Transferable[] = []): Promise<unknown> {
     const id = this.#nextId;
     this.#nextId += 1;
     return new Promise((resolve, reject) => {
       this.#pending.set(id, { resolve, reject, onStage });
-      this.#worker.postMessage({ id, method, parameters } satisfies WorkerRequest);
+      this.#worker.postMessage({ id, method, parameters } satisfies WorkerRequest, transfer);
     });
   }
 

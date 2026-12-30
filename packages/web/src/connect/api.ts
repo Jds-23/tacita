@@ -36,6 +36,10 @@ export interface SigningApi {
   sign(request: SignRequest): Promise<string>;
 }
 
+export interface BorrowerApi extends SigningApi {
+  address(): Promise<string>;
+}
+
 export interface SignerApi extends SigningApi {
   hasWallet(): Promise<boolean>;
   unlock(passphrase: string): Promise<readonly DisposableAccount[]>;

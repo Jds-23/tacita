@@ -4,21 +4,14 @@ import { readRecord } from "../wallet/storage";
 import { type Sealed, VAULT_RECORD, type Vault, openVault, unseal } from "../wallet/vault";
 import init, { Accounts } from "../wasm/client_wasm.js";
 import type { SignerApi } from "./api";
-import { InvalidRequest, type SignerRequest, type SignerResponse } from "./channel";
+import { type ServingLine, serve } from "./channel";
 import { decodeRequest } from "./decode";
-
-interface WorkerScope {
-  onmessage: ((event: MessageEvent<SignerRequest>) => void) | null;
-  postMessage(message: SignerResponse): void;
-}
 
 interface Session {
   readonly root: Accounts;
   readonly key: CryptoKey;
 }
 
-const scope = globalThis as unknown as WorkerScope;
-const ready = init();
 let session: Session | undefined;
 
 async function accountCount(key: CryptoKey): Promise<number> {
@@ -56,17 +49,4 @@ const handlers: SignerApi = {
   },
 };
 
-async function answer({ id, method, parameters }: SignerRequest): Promise<SignerResponse> {
-  try {
-    await ready;
-    const handler = handlers[method] as (...values: unknown[]) => Promise<unknown>;
-    return { id, kind: "done", value: await handler(...parameters) };
-  } catch (error) {
-    return { id, kind: "failed", message: error instanceof Error ? error.message : String(error), isInvalid: error instanceof InvalidRequest };
-  }
-}
-
-let queue = Promise.resolve();
-scope.onmessage = ({ data }: MessageEvent<SignerRequest>) => {
-  queue = queue.then(async () => scope.postMessage(await answer(data)));
-};
+serve(handlers, globalThis as unknown as ServingLine, init());
