@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { type Plugin, defineConfig } from "vite";
@@ -12,7 +13,8 @@ const LOCAL_INDEXER = "http://127.0.0.1:8701";
 const LOCAL_FAUCET = "http://127.0.0.1:8703";
 const FIXTURE_MODE = "fixture";
 const FIXTURE_PORT = 8799;
-const PAGES = ["index.html", "connect.html"];
+const WALLET_PAGE = "index.html";
+const PAGES = [WALLET_PAGE, "connect.html"];
 const WALLETCONNECT_ID = "9270e0a0c9a384a30c40c5b404b50f89";
 const WALLETCONNECT_RELAY = "wss://relay.walletconnect.org";
 const WALLETCONNECT_VERIFIER = "https://verify.walletconnect.org";
@@ -35,9 +37,10 @@ function testRunTransaction(step: string): string {
   return hash;
 }
 
-function contentPolicy(): string {
+function contentPolicy(page: string): string {
+  const isRelayed = page === WALLET_PAGE && walletConnectId !== "";
   const scriptHash = createHash("sha256").update(THEME_SCRIPT).digest("base64");
-  const connectUrls = walletConnectId !== "" ? [walletConnectRelay, WALLETCONNECT_VERIFIER] : [];
+  const connectUrls = isRelayed ? [walletConnectRelay, WALLETCONNECT_VERIFIER] : [];
   const origins = [...deployment.rpc_urls, relayerUrl, indexerUrl, faucetUrl, ...connectUrls].filter((url) => url !== "").map((url) => new URL(url).origin);
   return [
     "default-src 'self'",
@@ -45,7 +48,7 @@ function contentPolicy(): string {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data:",
     `connect-src 'self' ${origins.join(" ")}`,
-    `worker-src 'self'${walletConnectId === "" ? "" : " data:"}`,
+    `worker-src 'self'${isRelayed ? " data:" : ""}`,
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'none'",
@@ -57,11 +60,11 @@ function page(isBuild: boolean): Plugin {
     name: "page",
     transformIndexHtml: {
       order: "pre",
-      handler: (html) => ({
+      handler: (html, { filename }) => ({
         html: html.replaceAll("%PRODUCT_NAME%", PRODUCT_NAME),
         tags: [
           ...(isBuild
-            ? [{ tag: "meta", attrs: { "http-equiv": "Content-Security-Policy", content: contentPolicy() }, injectTo: "head-prepend" as const }]
+            ? [{ tag: "meta", attrs: { "http-equiv": "Content-Security-Policy", content: contentPolicy(basename(filename)) }, injectTo: "head-prepend" as const }]
             : []),
           { tag: "script", children: THEME_SCRIPT, injectTo: "head" as const },
         ],

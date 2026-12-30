@@ -30,7 +30,7 @@ function readRequest(value: unknown): Request | undefined {
   return { kind, xdr, address, networkPassphrase };
 }
 
-export const isFramed = (): boolean => window.parent !== window;
+const isFramed = (): boolean => window.parent !== window;
 
 const checkedAsker = (origin: string): Asker => ({ origin, name: undefined, trust: "checked" });
 

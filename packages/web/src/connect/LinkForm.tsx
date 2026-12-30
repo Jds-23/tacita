@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, useState } from "react";
 import { messageOf } from "../errors";
 import { Problem } from "../ui/common";
 import { readable } from "./parts";
@@ -8,10 +8,9 @@ interface LinkFormProps {
   readonly isPairing: boolean;
   readonly onPair: (uri: string) => Promise<void>;
   readonly onStop: () => void;
-  readonly children?: ReactNode;
 }
 
-export function LinkForm({ problem, isPairing, onPair, onStop, children }: LinkFormProps) {
+export function LinkForm({ problem, isPairing, onPair, onStop }: LinkFormProps) {
   const [link, setLink] = useState("");
   const [failure, setFailure] = useState<string>();
   const uri = link.trim();
@@ -27,7 +26,6 @@ export function LinkForm({ problem, isPairing, onPair, onStop, children }: LinkF
   };
   return (
     <form onSubmit={(event) => void submit(event)} className="stack">
-      {children}
       <ol className="connect-howto">
         <li>In the app, choose WalletConnect.</li>
         <li>Copy the link it shows.</li>

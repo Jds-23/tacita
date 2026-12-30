@@ -4,16 +4,17 @@ import { messageOf } from "../errors";
 import { PRODUCT_NAME } from "../product";
 import { Problem } from "../ui/common";
 import { SealIcon } from "../ui/icons";
+import { hrefOf } from "../ui/route";
 import type { Access, AccessState } from "./access";
 import { Asker } from "./Asker";
 import { Connect } from "./Connect";
 import { DECLINED, failureOf } from "./outcomes";
-import { Pairing } from "./Pairing";
-import { type Place, Title, WalletLink, readable } from "./parts";
+import { Title, WalletLink, readable } from "./parts";
 import { Sign } from "./Sign";
 import { InvalidRequest } from "./signer";
-import type { RemoteSource, RequestSource } from "./source";
+import type { RequestSource } from "./source";
 
+const CONNECT_PAGE = `./${hrefOf("connect")}`;
 const IDLE_TITLE = `Connect · ${PRODUCT_NAME}`;
 const WAITING_TITLE = `Request waiting · ${PRODUCT_NAME}`;
 
@@ -28,11 +29,7 @@ const NOTICES = {
   signed: { title: "Done", text: "The app has the signature.", problem: undefined },
   declined: { title: "Declined", text: "The app was told that you declined.", problem: undefined },
   expired: { title: "The request is gone", text: "The app took it back or it ran out of time. Nothing was shared or signed.", problem: undefined },
-  locked: { title: "The app is disconnected", text: "Locking the wallet ended the connection, because it lives only in this page.", problem: undefined },
-  disconnected: { title: "The app is disconnected", text: "You ended the connection.", problem: undefined },
-  stopped: { title: "Nothing is connected", text: "You stopped connecting to the app.", problem: undefined },
 } as const satisfies Record<string, Notice>;
-const PARTINGS: readonly (Notice | undefined)[] = [NOTICES.locked, NOTICES.disconnected, NOTICES.stopped];
 
 function Frame({ children, actions }: { children: ReactNode; actions?: ReactNode }) {
   return (
@@ -55,14 +52,14 @@ export function NoOpener() {
     <Frame>
       <section className="sheet stack">
         <Title>Apps open this window</Title>
-        <p>An app opens this window when it asks one of your disposable accounts to connect or to sign. There is nothing to do here without an app.</p>
-        <WalletLink>Open the wallet</WalletLink>
+        <p>There is nothing to do here without an app. To connect an app with a WalletConnect link, use the Connect page of the wallet.</p>
+        <a href={CONNECT_PAGE}>Open the Connect page</a>
       </section>
     </Frame>
   );
 }
 
-function Unlock({ access, place }: { access: Access; place: Place }) {
+function Unlock({ access }: { access: Access }) {
   const [passphrase, setPassphrase] = useState("");
   const [problem, setProblem] = useState<string>();
   const [isBusy, setIsBusy] = useState(false);
@@ -80,8 +77,7 @@ function Unlock({ access, place }: { access: Access; place: Place }) {
   return (
     <form onSubmit={(event) => void submit(event)} className="stack">
       <p>
-        Check the address bar first. Your passphrase belongs only on <strong>{window.location.host}</strong>
-        {place === "window" ? ", and the app that opened this window can replace it with another page." : "."}
+        Check the address bar first. Your passphrase belongs only on <strong>{window.location.host}</strong>, and the app that opened this window can replace it with another page.
       </p>
       <label>
         Passphrase
@@ -118,19 +114,18 @@ function Missing({ title, children, onRetry }: { title: string; children: ReactN
   );
 }
 
-function Idle({ notice, place }: { notice: Notice | undefined; place: Place }) {
+function Idle({ notice }: { notice: Notice | undefined }) {
   return (
     <section className="sheet stack">
       <Title>{notice?.title ?? "Waiting for the app"}</Title>
       {notice && <p role="status">{notice.text}</p>}
       {notice?.problem !== undefined && <Problem>{readable(notice.problem)}</Problem>}
-      <p>Keep this {place} open while you use the app. The next request appears here by itself.</p>
-      {place === "tab" && <p className="hint">The connection lives only in this page. Locking the wallet or closing this tab ends it.</p>}
+      <p>Keep this window open while you use the app. The next request appears here by itself.</p>
     </section>
   );
 }
 
-function Closed({ access, place, state }: { access: Access; place: Place; state: Exclude<AccessState, { phase: "open" }> }) {
+function Closed({ access, state }: { access: Access; state: Exclude<AccessState, { phase: "open" }> }) {
   switch (state.phase) {
     case "loading":
       return <p role="status">Loading…</p>;
@@ -143,14 +138,14 @@ function Closed({ access, place, state }: { access: Access; place: Place; state:
     case "absent":
       return (
         <Missing title="No wallet in this browser" onRetry={() => access.retry()}>
-          Create or restore your wallet on its own page first, and make a disposable account there. Then come back to this {place}.
+          Create or restore your wallet on its own page first, and make a disposable account there. Then come back to this window.
         </Missing>
       );
     case "locked":
       return (
         <>
           <h1>Open your wallet</h1>
-          <Unlock access={access} place={place} />
+          <Unlock access={access} />
         </>
       );
   }
@@ -158,14 +153,11 @@ function Closed({ access, place, state }: { access: Access; place: Place; state:
 
 interface PopupProps {
   readonly source: RequestSource;
-  readonly remote?: RemoteSource;
   readonly access: Access;
 }
 
-export function Popup({ source, remote, access }: PopupProps) {
+export function Popup({ source, access }: PopupProps) {
   const { asker, open } = useSyncExternalStore(source.subscribe, source.state);
-  const phase = remote?.state().phase;
-  const place: Place = remote ? "tab" : "window";
   const state = useSyncExternalStore(access.subscribe, access.state);
   const [notice, setNotice] = useState<Notice>();
   const [connected, setConnected] = useState<string>();
@@ -182,29 +174,6 @@ export function Popup({ source, remote, access }: PopupProps) {
       shown = next;
     });
   }, [source]);
-
-  const part = (next: Notice): void => {
-    if (!remote) return;
-    settled.current = remote.state().open?.id;
-    remote.close();
-    setNotice(next);
-  };
-  const pair = async (uri: string): Promise<void> => {
-    setNotice(undefined);
-    setConnected(undefined);
-    await remote?.pair(uri);
-  };
-
-  useEffect(() => {
-    if (!remote) return;
-    let wasOpen = access.state().phase === "open";
-    return access.subscribe(() => {
-      const isOpen = access.state().phase === "open";
-      const { kind } = remote.state().phase;
-      if (wasOpen && !isOpen && (kind === "pairing" || kind === "linked")) part(NOTICES.locked);
-      wasOpen = isOpen;
-    });
-  }, [remote, access]);
 
   const finish = (id: string, outcome: Outcome, next: Notice): void => {
     if (source.state().open?.id !== id) return;
@@ -235,31 +204,16 @@ export function Popup({ source, remote, access }: PopupProps) {
     finish(id, { kind: "connected", address }, NOTICES.connected);
   };
 
-  const isAskerShown = phase === undefined || phase.kind === "linked" || (phase.kind === "pairing" && open !== undefined);
   const page = (): ReactNode => {
-    const hasEnded = phase?.kind === "ended";
-    if (hasEnded || (!open && (phase?.kind === "idle" || (phase?.kind === "pairing" && !notice)))) {
-      const parting = PARTINGS.includes(notice) ? notice : undefined;
-      return (
-        <Pairing
-          title={parting?.title ?? (hasEnded ? NOTICES.disconnected.title : "Connect to an app")}
-          status={parting?.text ?? (hasEnded ? phase.reason : notice?.text)}
-          problem={phase.kind === "idle" ? (phase.problem ?? notice?.problem) : undefined}
-          isPairing={phase.kind === "pairing"}
-          onPair={pair}
-          onStop={() => part(NOTICES.stopped)}
-        />
-      );
-    }
     if (state.phase !== "open" || (open && state.accounts.length === 0)) {
       return (
         <section className="sheet stack">
           {state.phase === "open" ? (
             <Missing title="No disposable account yet" onRetry={() => access.reloadAccounts()}>
-              Apps connect to a disposable account. Make one in the wallet, under Accounts, then come back to this {place}.
+              Apps connect to a disposable account. Make one in the wallet, under Accounts, then come back to this window.
             </Missing>
           ) : (
-            <Closed key={state.phase} access={access} place={place} state={state} />
+            <Closed key={state.phase} access={access} state={state} />
           )}
           {open && (
             <button type="button" className="secondary" onClick={() => decline(open.id)}>
@@ -269,7 +223,7 @@ export function Popup({ source, remote, access }: PopupProps) {
         </section>
       );
     }
-    if (!open) return <Idle key={notice?.title} notice={notice} place={place} />;
+    if (!open) return <Idle key={notice?.title} notice={notice} />;
     const { id, request } = open;
     if (!asker) throw new Error("a request has no asker");
     const { trust } = asker;
@@ -289,7 +243,7 @@ export function Popup({ source, remote, access }: PopupProps) {
     return (
       <Sign
         key={id}
-        place={place}
+        place="window"
         trust={trust}
         signer={signer}
         request={request}
@@ -305,21 +259,14 @@ export function Popup({ source, remote, access }: PopupProps) {
   return (
     <Frame
       actions={
-        <>
-          {phase?.kind === "linked" && (
-            <button type="button" className="quiet" onClick={() => part(NOTICES.disconnected)}>
-              Disconnect
-            </button>
-          )}
-          {state.phase === "open" && (
-            <button type="button" className="quiet" onClick={() => access.lock()}>
-              Lock
-            </button>
-          )}
-        </>
+        state.phase === "open" && (
+          <button type="button" className="quiet" onClick={() => access.lock()}>
+            Lock
+          </button>
+        )
       }
     >
-      {asker && isAskerShown && <Asker asker={asker} open={open} />}
+      {asker && <Asker asker={asker} open={open} />}
       {page()}
     </Frame>
   );
