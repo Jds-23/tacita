@@ -24,6 +24,9 @@ const swapAmount = process.env.WEB_LIVE_SWAP ?? "5";
 const sendAmount = process.env.WEB_LIVE_SEND ?? "2";
 const withdrawAmount = process.env.WEB_LIVE_WITHDRAW ?? "3";
 const fundAmount = process.env.WEB_LIVE_FUND ?? "20";
+const unshieldAmount = process.env.WEB_LIVE_UNSHIELD ?? "8";
+const PUBLIC_DEPOSIT = "2";
+const BALANCE_TOLERANCE = 0.001;
 const deployment = JSON.parse(readFileSync(join(ROOT, "deployments/testnet.json"), "utf8"));
 
 const seconds = (start) => `${((performance.now() - start) / 1_000).toFixed(1)} s`;
@@ -141,6 +144,22 @@ async function useAccount(page) {
   await capture(page, "account-shielded");
 }
 
+async function usePublicAccount(page) {
+  const address = await flows.publicAddress(page);
+  await flows.payOut(page, { value: unshieldAmount, payee: address });
+  await spend(page, "unshield-to-public-account", "Prove and withdraw", /^Withdrawn/);
+  const before = await flows.balance(page, "XLM");
+  await flows.publicSource(page);
+  await flows.useBuiltIn(page);
+  await flows.chooseAsset(page, "XLM");
+  await flows.amount(page, PUBLIC_DEPOSIT);
+  await spend(page, "shield-from-public-account", "Sign and shield", /^Deposited/);
+  const shielded = (await flows.balance(page, "XLM")) - before;
+  assert.ok(Math.abs(shielded - Number(PUBLIC_DEPOSIT)) < BALANCE_TOLERANCE, "the deposit from the public account added another amount");
+  console.log(`ok public account ${address} shielded ${PUBLIC_DEPOSIT} XLM with its own key`);
+  await capture(page, "public-account-shielded");
+}
+
 async function run(browser) {
   const opened = performance.now();
   const alice = await openPage(browser);
@@ -179,6 +198,7 @@ async function run(browser) {
   await capture(bob, "transfer-received");
 
   await useAccount(alice);
+  await usePublicAccount(alice);
 
   if (!payee) return console.log("ok no WEB_LIVE_PAYEE, so nothing is withdrawn");
   await flows.payOut(alice, { value: withdrawAmount, payee });
