@@ -1,7 +1,8 @@
 import { ErrorCode, type Failure, type Outcome, type Request, type SignRequest } from "../../../connect/src/protocol";
 import { hasWalletConnect, network } from "../config";
-import { Relay, type RpcError } from "./relay";
-import { CHAIN, readExpiry, readLink, readProposal, readSignRequest, worstTrust } from "./remote-input";
+import type { RelayEvent, RpcError } from "./relay-channel";
+import { RelayClient } from "./relay-client";
+import { CHAIN, readCall, readExpiry, readLink, readProposal, readSignRequest, worstTrust } from "./remote-input";
 import type { RemoteSource, RemoteState } from "./source";
 import { Store } from "./store";
 
@@ -21,25 +22,22 @@ const NO_PROPOSAL = "The app did not answer. Get a new link from the app and try
 const PROPOSAL_EXPIRED = "The app stopped waiting. Get a new link from the app and try again.";
 const NOT_APPROVED = "The app could not be told that you approved. Get a new link from the app and try again.";
 const UNDELIVERED = "An answer could not be delivered, so the connection to the app was closed.";
+const BROKEN = "The connection to WalletConnect broke, so it was closed.";
 const SESSION_OVER = "The connection was closed by the app or expired.";
 
 interface Line {
   readonly settle: () => void;
-  relay: Relay | undefined;
+  relay: RelayClient | undefined;
+  isReached: boolean;
   proposal: { readonly id: number; readonly methods: readonly string[] } | undefined;
   address: string | undefined;
-  approving: Promise<void> | undefined;
   topic: string | undefined;
   expiry: number;
   timer: number | undefined;
 }
 
-interface SessionRequest {
-  readonly id: number;
-  readonly topic: string;
-  readonly params: { readonly chainId: string; readonly request: { readonly method: string; readonly params: unknown; readonly expiryTimestamp?: number } };
-  readonly verifyContext: unknown;
-}
+type ProposalEvent = Extract<RelayEvent, { readonly kind: "proposal" }>;
+type RequestEvent = Extract<RelayEvent, { readonly kind: "request" }>;
 
 const idle = (problem?: string): RemoteState => ({ asker: undefined, open: undefined, phase: { kind: "idle", problem } });
 
@@ -60,10 +58,10 @@ class Remote extends Store<RemoteState> implements RemoteSource {
     const link = readLink(uri, Date.now());
     if ("problem" in link) return this.set(idle(link.problem));
     await new Promise<void>((settle) => {
-      const line: Line = { settle, relay: undefined, proposal: undefined, address: undefined, approving: undefined, topic: undefined, expiry: 0, timer: undefined };
+      const line: Line = { settle, relay: undefined, isReached: false, proposal: undefined, address: undefined, topic: undefined, expiry: 0, timer: undefined };
       this.#line = line;
       this.set({ ...idle(), phase: { kind: "pairing" } });
-      line.timer = window.setTimeout(() => this.#leave(line, idle(line.relay?.isConnected ? NO_PROPOSAL : NO_RELAY)), PAIR_LIMIT);
+      line.timer = window.setTimeout(() => this.#leave(line, idle(line.isReached ? NO_PROPOSAL : NO_RELAY)), PAIR_LIMIT);
       void this.#start(line, link.value);
     });
   }
@@ -84,50 +82,74 @@ class Remote extends Store<RemoteState> implements RemoteSource {
 
   async #start(line: Line, link: string): Promise<void> {
     try {
-      const relay = await Relay.open(() => this.#end(line, UNDELIVERED));
-      if (this.#line !== line) return void relay.close(undefined, undefined);
+      const relay = await RelayClient.open((event) => this.#receive(line, event));
+      if (this.#line !== line) return relay.close(undefined);
       line.relay = relay;
-      const { client } = relay;
-      client.on("session_proposal", ({ id, params, verifyContext }) => this.#propose(line, relay, id, params, verifyContext));
-      client.on("session_request", (request) => this.#request(line, relay, request));
-      client.on("session_request_expire", ({ id }) => this.#expire(line, String(id)));
-      client.on("session_delete", () => this.#end(line, SESSION_OVER));
-      client.on("session_expire", () => this.#end(line, SESSION_OVER));
-      await client.pair({ uri: link });
+      const { origin, href } = window.location;
+      relay.send({ kind: "start", link, identity: { url: origin, icon: new URL("./icon.svg", href).href } });
     } catch {
-      this.#leave(line, idle(line.relay ? NO_RELAY : NOT_LOADED));
+      this.#leave(line, idle(NOT_LOADED));
     }
   }
 
-  #propose(line: Line, relay: Relay, id: number, parameters: { readonly expiryTimestamp: number }, context: unknown): void {
+  #receive(line: Line, event: RelayEvent): void {
     if (this.#line !== line) return;
-    if (line.proposal) return void relay.client.reject({ id, reason: ALREADY_LINKED }).catch(() => this.#end(line, UNDELIVERED));
+    switch (event.kind) {
+      case "reached":
+        line.isReached = true;
+        return;
+      case "proposal":
+        return this.#propose(line, event);
+      case "request":
+        return this.#request(line, event);
+      case "expired":
+        return this.#expire(line, String(event.id));
+      case "approved":
+        if (line.address !== undefined) this.set({ ...this.state(), phase: { kind: "linked" } });
+        return;
+      case "unapproved":
+        return this.#leave(line, idle(NOT_APPROVED));
+      case "undelivered":
+        return this.#end(line, UNDELIVERED);
+      case "over":
+        return this.#end(line, SESSION_OVER);
+      case "unreachable":
+        return line.address === undefined ? this.#leave(line, idle(NO_RELAY)) : this.#end(line, BROKEN);
+      case "closed":
+        return;
+    }
+  }
+
+  #propose(line: Line, { id, parameters, context }: ProposalEvent): void {
+    if (line.proposal) return line.relay?.send({ kind: "reject", id, error: ALREADY_LINKED });
     const proposal = readProposal(parameters, context);
     if ("problem" in proposal) {
       line.proposal = { id, methods: [] };
       return this.#leave(line, idle(proposal.problem), { code: UNSUPPORTED_PROPOSAL_CODE, message: proposal.problem });
     }
-    const { asker, methods } = proposal.value;
+    const { asker, methods, expiry } = proposal.value;
     line.proposal = { id, methods };
     this.set({ ...this.state(), asker });
-    this.#open(line, id, { kind: "connect" }, readExpiry(parameters.expiryTimestamp, Date.now()));
+    this.#open(line, id, { kind: "connect" }, readExpiry(expiry, Date.now()));
     line.settle();
   }
 
-  #request(line: Line, relay: Relay, { id, topic, params, verifyContext }: SessionRequest): void {
-    if (this.#line !== line || !relay.ownsSession(topic)) return;
-    const refuse = (error: RpcError): void => void relay.refuse(topic, id, error).catch(() => this.#end(line, UNDELIVERED));
+  #request(line: Line, { id, topic, parameters, context }: RequestEvent): void {
+    const refuse = (error: RpcError): void => line.relay?.send({ kind: "refuse", topic, id, error });
     const { address, proposal } = line;
-    const { chainId, request } = params;
-    if (address === undefined || chainId !== CHAIN || !proposal?.methods.includes(request.method)) return refuse(UNSUPPORTED);
+    const call = readCall(parameters);
+    if (!call) return refuse(MALFORMED);
+    if (line.topic !== undefined && line.topic !== topic) return refuse(UNSUPPORTED);
+    const { chainId, method, input, expiry: deadline } = call;
+    if (address === undefined || chainId !== CHAIN || !proposal?.methods.includes(method)) return refuse(UNSUPPORTED);
     const { asker, open } = this.state();
     if (open?.id === String(id)) return;
-    if (asker) this.set({ ...this.state(), asker: { ...asker, trust: worstTrust(asker.trust, verifyContext) } });
+    if (asker) this.set({ ...this.state(), asker: { ...asker, trust: worstTrust(asker.trust, context) } });
     if (open) return refuse(BUSY);
-    const signRequest = readSignRequest(request.method, request.params, address, network.passphrase);
+    const signRequest = readSignRequest(method, input, address, network.passphrase);
     if (!signRequest) return refuse(MALFORMED);
     const now = Date.now();
-    const expiry = readExpiry(request.expiryTimestamp, now);
+    const expiry = readExpiry(deadline, now);
     if (expiry <= now) return;
     line.topic = topic;
     this.#open(line, id, signRequest, expiry);
@@ -157,13 +179,11 @@ class Remote extends Store<RemoteState> implements RemoteSource {
     if (!relay || !proposal || outcome.kind === "signed") throw new Error("a connection cannot be answered with a signature");
     if (outcome.kind === "failed") return this.#leave(line, idle(), toRpcError(outcome.error));
     line.address = outcome.address;
-    line.approving = relay.approve(proposal.id, {
-      stellar: { chains: [CHAIN], accounts: [`${CHAIN}:${outcome.address}`], methods: [...proposal.methods], events: [] },
+    relay.send({
+      kind: "approve",
+      id: proposal.id,
+      namespaces: { stellar: { chains: [CHAIN], accounts: [`${CHAIN}:${outcome.address}`], methods: [...proposal.methods], events: [] } },
     });
-    line.approving.then(
-      () => this.#line === line && this.set({ ...this.state(), phase: { kind: "linked" } }),
-      () => this.#leave(line, idle(NOT_APPROVED)),
-    );
     this.#drop(line);
   }
 
@@ -171,10 +191,10 @@ class Remote extends Store<RemoteState> implements RemoteSource {
     const { relay, topic } = line;
     if (!relay || topic === undefined || outcome.kind === "connected") throw new Error("a signature request cannot be answered with a connection");
     this.#drop(line);
-    if (outcome.kind === "failed") return void relay.refuse(topic, id, toRpcError(outcome.error)).catch(() => this.#end(line, UNDELIVERED));
+    if (outcome.kind === "failed") return relay.send({ kind: "refuse", topic, id, error: toRpcError(outcome.error) });
     const { xdr, address } = outcome;
     const result = kind === "transaction" ? { signedXDR: xdr } : { signedAuthEntry: xdr, signerAddress: address };
-    void relay.client.respond({ topic, response: { id, jsonrpc: "2.0", result } }).catch(() => this.#end(line, UNDELIVERED));
+    relay.send({ kind: "respond", topic, id, result });
   }
 
   #end(line: Line, reason: string): void {
@@ -185,8 +205,8 @@ class Remote extends Store<RemoteState> implements RemoteSource {
     if (this.#line !== line) return;
     this.#line = undefined;
     window.clearTimeout(line.timer);
-    const { relay, proposal, address, approving } = line;
-    void relay?.close(approving, proposal && address === undefined ? { id: proposal.id, error: refusal } : undefined);
+    const { relay, proposal, address } = line;
+    relay?.close(proposal && address === undefined ? { id: proposal.id, error: refusal } : undefined);
     this.set(state);
     line.settle();
   }

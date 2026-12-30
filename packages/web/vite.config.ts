@@ -43,7 +43,7 @@ function contentPolicy(): string {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data:",
     `connect-src 'self' ${origins.join(" ")}`,
-    "worker-src 'self'",
+    `worker-src 'self'${walletConnectId === "" ? "" : " data:"}`,
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'none'",
@@ -88,7 +88,7 @@ export default defineConfig(({ command, mode }) => {
       __WALLETCONNECT_ID__: JSON.stringify(walletConnectId),
       __WALLETCONNECT_RELAY__: JSON.stringify(walletConnectRelay),
     },
-    worker: { format: "es" },
+    worker: { format: "es", rolldownOptions: { output: { codeSplitting: false } } },
     server: { host: "127.0.0.1", port: 5180, fs: { allow: [repository] } },
     build: { target: "es2022", chunkSizeWarningLimit: 1500 },
   };

@@ -34,6 +34,14 @@ interface Permissions {
 export interface Proposal {
   readonly asker: Asker;
   readonly methods: readonly string[];
+  readonly expiry: unknown;
+}
+
+export interface Call {
+  readonly chainId: string;
+  readonly method: string;
+  readonly input: unknown;
+  readonly expiry: unknown;
 }
 
 export type Reading<Value> = { readonly value: Value } | { readonly problem: string };
@@ -128,8 +136,17 @@ export function readProposal(parameters: unknown, context: unknown): Reading<Pro
     value: {
       asker: { origin: trust === "verified" && origin !== undefined ? origin : claimed, name: readName(name), trust },
       methods: METHODS.filter((method) => offered.includes(method)),
+      expiry: parameters.expiryTimestamp,
     },
   };
+}
+
+export function readCall(parameters: unknown): Call | undefined {
+  if (!isRecord(parameters) || !isRecord(parameters.request)) return undefined;
+  const { chainId } = parameters;
+  const { method, params, expiryTimestamp } = parameters.request;
+  if (typeof chainId !== "string" || typeof method !== "string") return undefined;
+  return { chainId, method, input: params, expiry: expiryTimestamp };
 }
 
 export function readSignRequest(method: string, parameters: unknown, address: string, networkPassphrase: string): SignRequest | undefined {

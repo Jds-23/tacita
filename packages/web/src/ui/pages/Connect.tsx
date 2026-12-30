@@ -303,7 +303,7 @@ export function Connect({ connection, snapshot, onReview }: PageProps & { readon
         ) : (
           <LinkForm problem={phase.kind === "idle" ? phase.problem : undefined} isPairing={phase.kind === "pairing"} onPair={(link) => connection.pair(link)} onStop={() => connection.disconnect()} />
         )}
-        <p className="hint">Keep this tab open while you use the app. Other pages of the wallet are fine. Locking the wallet or closing or reloading this tab ends the connection. The wallet locks after 15 minutes without use.</p>
+        <p className="hint">Keep this tab open while you use the app. Other pages of the wallet are fine. Locking the wallet or closing or reloading this tab ends the connection. After the tab is closed, the app may still show itself as connected. The wallet locks after 15 minutes without use.</p>
         <RelayNotice />
       </section>
       <section className="sheet connect-status" aria-labelledby="connect-status">
