@@ -18,8 +18,8 @@ Pick one:
 
 ## Deposit
 
-1. Open the Tacita page, create a Tacita wallet and pick **Deposit**.
-2. Enter `20`, click **Connect Varial**, then **Connect** in the Varial window. It must say **Test Net**.
+1. Open the Tacita page, create a Tacita wallet, open **Shield**, pick **Public** and press **Use a Varial account**. Click **Connect** in the Varial window. It must say **Test Net**.
+2. Pick **XLM**, continue and enter `20`.
 3. Click **Review**, then **Sign in Varial**, then **Confirm** in the Varial window.
 4. Wait for **Deposited 20 XLM**. Now pick **Swap**.
 

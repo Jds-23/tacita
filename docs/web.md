@@ -26,11 +26,14 @@ bun run build
 - `dev` and `build` use the testnet deployment in `deployments/testnet.json`, read at build time.
 - `fixture` starts a local server with the relayer, faucet, indexer and RPC answers the page needs. It keeps a real commitment tree and verifies real proofs, but nothing reaches Stellar. A build in this mode is refused.
 - `WEB_RELAYER_URL`, `WEB_INDEXER_URL` and `WEB_FAUCET_URL` set the services at build time. Defaults: ports 8702, 8701 and 8703 on `http://127.0.0.1`. An empty `WEB_FAUCET_URL` removes the faucet from the page. They also go into the content security policy.
-- The page reads Stellar through `rpc_urls` of the deployment, in order of preference. All of them go into the content security policy, and the footer names them.
+- The page reads Stellar through `rpc_urls` of the deployment, in order of preference. All of them go into the content security policy, and Settings names them.
 - Without an indexer the page reads events from Stellar RPC, which keeps about seven days.
 
 ## Rules the page follows
 
+- **Pages:** each page has its own URL hash, such as `#send` or `#accounts/2`. Accounts appear there by number, so no address ends up in the browser history.
+- **Public account:** derived from the seed under its own label, apart from the disposable accounts ([SPEC.md](../SPEC.md)). It signs only the pool deposit the user reviewed, in the worker, for at most 2 XLM of fee and 5 minutes. It holds XLM only and cannot connect to apps.
+- **Total on Overview:** an estimate from the swap price of 1 TUSDC. The Stellar server never gets the held balance.
 - **Seed:** encrypted with AES-GCM under a PBKDF2-SHA-256 key (600,000 rounds) in IndexedDB. It is decrypted only in the worker, except when the user creates it or asks to see it.
 - **Submitted is not confirmed.** A spend is confirmed when its nullifiers and commitments appear in pool events that match the root on chain.
 - **A refusal frees nothing.** The relayer may keep the proof, so the notes stay reserved until the expiry ledger. The only retry offered is the same proof.

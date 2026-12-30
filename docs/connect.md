@@ -107,10 +107,10 @@ An app that already offers WalletConnect on `stellar:testnet` needs no change an
 On Blend's site, wait a few seconds before you open the wallet list, or WalletConnect is still marked "Install". Reloading its page can drop the connection.
 
 1. In the app, choose WalletConnect and copy the link.
-2. In Tacita, open Accounts and press "Connect to an app". `connect.html` opens in its own tab.
-3. Paste the link and press Continue.
-4. Unlock your wallet, pick one account and approve.
-5. Each later request appears in that tab. Read it, then approve or decline.
+2. In Tacita, open Connect, paste the link and press Continue.
+3. Pick a new disposable account and the amount to use, or an account you already have. A new one is created and funded from your sealed balance first.
+4. Approve the connection.
+5. Each later request appears on the Connect page, and the sidebar shows a count. Read it, then approve or decline.
 
 Keep the tab open. Sessions are kept only in memory, so Lock, the idle lock, closing the tab or reloading it ends the session. To continue, copy a new link in the app.
 
