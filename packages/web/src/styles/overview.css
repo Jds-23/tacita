@@ -348,3 +348,7 @@
     display: none;
   }
 }
+
+.asset-balance strong {
+  white-space: nowrap;
+}
