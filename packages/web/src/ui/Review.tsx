@@ -57,6 +57,11 @@ const DONE: Record<Intent["kind"], string> = { faucet: "Received", deposit: "Dep
 
 const mergesLeft = (plan: Plan): number => (plan.kind === "spend" ? plan.mergesLeft : 0);
 
+function actionOf(plan: Plan): string {
+  if (mergesLeft(plan) > 0) return "Prove and merge";
+  return plan.kind === "deposit" && plan.signer === "publicAccount" ? "Sign and shield" : ACTIONS[plan.intent.kind];
+}
+
 function boughtIn(receipt: Receipt, snapshot: Snapshot): string | undefined {
   const entry = snapshot.history.find(({ transaction }) => transaction === receipt.transaction);
   return entry?.kind === "swapped" ? describe(entry.got, entry.asset_out) : undefined;
@@ -213,7 +218,7 @@ export function Review({ session, snapshot, intent, onClose }: ReviewProps) {
   }
   const planned = stage.kind === "planning" ? undefined : stage.plan;
   const merges = planned ? mergesLeft(planned) : 0;
-  const disclosure = disclose(intent, snapshot.crowd[intent.asset] ?? 0, planned);
+  const disclosure = disclose(intent, snapshot.crowd[intent.asset] ?? 0, planned, snapshot.publicAddress);
   return (
     <Dialog title={title} isWide isBusy={stage.kind === "running" && stage.step !== "confirm" && !isFaucet} onClose={close}>
       <div className="review-body" data-stage={stage.kind}>
@@ -234,7 +239,7 @@ export function Review({ session, snapshot, intent, onClose }: ReviewProps) {
           {stage.kind === "ready" && <Steps plan={stage.plan} />}
           {stage.kind === "ready" && (
             <button type="button" className="primary confirm" onClick={() => void run(stage.plan, (report) => runOperation(session, stage.plan, report))}>
-              {merges > 0 ? "Prove and merge" : ACTIONS[intent.kind]}
+              {actionOf(stage.plan)}
             </button>
           )}
           {stage.kind === "running" && (

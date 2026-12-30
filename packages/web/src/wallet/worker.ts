@@ -2,6 +2,7 @@ import { assets, contracts, poolConfig } from "../config";
 import init, {
   Accounts,
   type Batch,
+  type DepositCall,
   type FailureCode,
   type Pending,
   type SpendCall,
@@ -12,6 +13,7 @@ import init, {
   generateSeed,
 } from "../wasm/client_wasm.js";
 import { ACCOUNTS_RECORD, AccountBook } from "./accounts";
+import { PublicAccount } from "./publicAccount";
 import type { FaucetRequest, ProvingStage, PublicEvent, Snapshot, SpendRequest, WalletApi, WorkerRequest, WorkerResponse } from "./protocol";
 import { eraseRecords, readRecord, writeRecord } from "./storage";
 import { type Sealed, VAULT_RECORD, type Vault, createVault, openVault, seal, unseal } from "./vault";
@@ -30,6 +32,8 @@ interface Session {
   readonly wallet: Wallet;
   readonly key: CryptoKey;
   readonly accounts: AccountBook;
+  readonly publicAccount: PublicAccount;
+  preparedDeposit: DepositCall | undefined;
   chain: Batch | undefined;
   faucetRequest: FaucetRequest | undefined;
 }
@@ -71,7 +75,7 @@ async function discoverAccounts(): Promise<void> {
 }
 
 function snapshot(): Snapshot {
-  const { wallet, chain, accounts } = current();
+  const { wallet, chain, accounts, publicAccount } = current();
   const { spends, hold } = wallet.pending;
   const expiries = [...spends.map((spend) => spend.expiry_ledger), ...(hold.kind === "until" ? [hold.ledger] : [])];
   return {
@@ -86,6 +90,7 @@ function snapshot(): Snapshot {
     reservedUntil: expiries.length > 0 ? Math.max(...expiries) : undefined,
     faucetRequest: openFaucetRequest(),
     accounts: accounts.list(),
+    publicAddress: publicAccount.address,
   };
 }
 
@@ -109,8 +114,10 @@ async function openSession(seed: string, key: CryptoKey, isNew = false): Promise
   await claimWallet();
   const saved = await readRecord<Sealed>(ACCOUNTS_RECORD);
   const count = saved ? Number(await unseal(key, ACCOUNTS_RECORD, saved)) : 0;
-  const accounts = new AccountBook(Accounts.fromSeed(poolConfig, seed), count);
-  session = { wallet, key, accounts, chain: undefined, faucetRequest: undefined };
+  const root = Accounts.fromSeed(poolConfig, seed);
+  const accounts = new AccountBook(root, count);
+  const publicAccount = new PublicAccount(root);
+  session = { wallet, key, accounts, publicAccount, preparedDeposit: undefined, chain: undefined, faucetRequest: undefined };
   const chain = await readRecord<Batch>(CHAIN_RECORD);
   if (chain) {
     try {
@@ -184,7 +191,12 @@ const handlers = (enter: (stage: ProvingStage) => void): WalletApi => ({
   },
   funding: async (asset, units) => current().wallet.funding(asset, units),
   addressId: async (address) => addressId(poolConfig, address),
-  prepareDeposit: async (asset, units) => current().wallet.prepareDeposit(asset, units),
+  prepareDeposit: async (asset, units) => {
+    const opened = current();
+    const prepared = opened.wallet.prepareDeposit(asset, units);
+    opened.preparedDeposit = prepared.call;
+    return prepared;
+  },
   reserveDeposit: async (counter, expiryLedger) => {
     current().wallet.reserveDeposit(counter, expiryLedger);
     await savePending();
@@ -231,6 +243,17 @@ const handlers = (enter: (stage: ProvingStage) => void): WalletApi => ({
   revealAccount: async (address, passphrase) => {
     await openVault(await storedVault(), passphrase);
     return current().accounts.secret(address);
+  },
+  signPublicDeposit: async (envelope) => {
+    const { publicAccount, preparedDeposit } = current();
+    if (!preparedDeposit) throw new Error("only the newest reviewed deposit can be signed");
+    const signed = publicAccount.signDeposit(envelope, preparedDeposit);
+    current().preparedDeposit = undefined;
+    return signed;
+  },
+  revealPublicAccount: async (passphrase) => {
+    await openVault(await storedVault(), passphrase);
+    return current().publicAccount.secret();
   },
 });
 

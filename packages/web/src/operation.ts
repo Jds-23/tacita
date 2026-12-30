@@ -30,8 +30,11 @@ export type Intent =
   | { readonly kind: "shield"; readonly asset: number; readonly units: bigint; readonly account: string }
   | { readonly kind: "swap"; readonly asset: number; readonly units: bigint; readonly assetOut: number; readonly toleranceBasisPoints: number };
 
+export type DepositSigner = "varial" | "account" | "publicAccount";
+
 export interface DepositPlan {
   readonly kind: "deposit";
+  readonly signer: DepositSigner;
   readonly intent: Extract<Intent, { kind: "deposit" | "shield" }>;
   readonly transaction: Transaction;
   readonly networkFee: bigint;
@@ -74,9 +77,9 @@ const STEPS: Record<Plan["kind"], readonly Step[]> = {
   spend: ["build", "prove", "check", "submit", "confirm"],
 };
 
-const SHIELD_STEPS: readonly Step[] = ["signHere", "submit", "confirm"];
+const SIGN_HERE_STEPS: readonly Step[] = ["signHere", "submit", "confirm"];
 
-export const stepsOf = (plan: Plan): readonly Step[] => (plan.intent.kind === "shield" ? SHIELD_STEPS : STEPS[plan.kind]);
+export const stepsOf = (plan: Plan): readonly Step[] => (plan.kind === "deposit" && plan.signer !== "varial" ? SIGN_HERE_STEPS : STEPS[plan.kind]);
 
 type FaucetIntent = FaucetPlan["intent"];
 export const offeredIntent = ({ account, asset, amount }: FaucetStatus): FaucetIntent => ({ kind: "faucet", asset, units: BigInt(amount), account });
@@ -99,17 +102,24 @@ async function checkRemainder({ account, asset, units }: DepositPlan["intent"], 
   }
 }
 
+function signerOf({ kind, account }: DepositPlan["intent"], publicAddress: string): DepositSigner {
+  if (kind === "deposit") return account === publicAddress ? "publicAccount" : "varial";
+  if (account === publicAddress) throw new Error("This is your public account, not a disposable one. Shield from it as a public account.");
+  return "account";
+}
+
 async function planDeposit(session: Session, intent: DepositPlan["intent"]): Promise<DepositPlan> {
-  const { ledger } = await session.sync();
+  const { ledger, publicAddress } = await session.sync();
+  const signer = signerOf(intent, publicAddress);
   const balance = await publicBalance(intent.account, assetById(intent.asset)).catch((error: unknown) => {
     if (error instanceof NotLanded) throw new Error(`This Stellar account cannot hold ${assetById(intent.asset).code} yet. It needs a trustline or funding first.`);
     throw error;
   });
-  if (balance < intent.units) throw new Error("The connected Stellar account does not hold this amount.");
+  if (balance < intent.units) throw new Error(`${signer === "varial" ? "The connected Stellar account" : "This account"} does not hold this amount.`);
   const { counter, call } = await session.worker.call("prepareDeposit", intent.asset, intent.units.toString());
   const { transaction, networkFee } = await buildDeposit(intent.account, call);
-  if (intent.kind === "shield") await checkRemainder(intent, networkFee);
-  return { kind: "deposit", intent, transaction, networkFee, counter, inner: call.inner, expiryLedger: ledger + DEPOSIT_EXPIRY_LEDGERS };
+  if (signer !== "varial") await checkRemainder(intent, networkFee);
+  return { kind: "deposit", signer, intent, transaction, networkFee, counter, inner: call.inner, expiryLedger: ledger + DEPOSIT_EXPIRY_LEDGERS };
 }
 
 async function offeredFunds(): Promise<FaucetStatus> {
@@ -150,6 +160,9 @@ async function checkRecipient(recipient: string, asset: number, received: bigint
 
 async function planSpend(session: Session, intent: SpendPlan["intent"]): Promise<SpendPlan> {
   const snapshot = await session.sync();
+  if (intent.kind === "fund" && intent.recipient === snapshot.publicAddress) {
+    throw new Error("This is your public account, not a disposable one. Unshield to it instead.");
+  }
   const units = intent.units.toString();
   const funding = await session.worker.call("funding", intent.asset, units);
   if (funding.kind === "insufficient") throw new Error("Your sealed balance does not cover this amount.");
@@ -256,11 +269,21 @@ async function runFaucet(session: Session, plan: FaucetPlan, report: Report): Pr
   return { transaction: event.transaction, ledger: event.ledger, proof: undefined };
 }
 
+function signDeposit(session: Session, { signer, intent, transaction }: DepositPlan): Promise<string> {
+  const envelope = transaction.toXDR();
+  switch (signer) {
+    case "varial":
+      return signWithAccount(envelope, intent.account);
+    case "account":
+      return session.worker.call("signAsAccount", intent.account, envelope);
+    case "publicAccount":
+      return session.worker.call("signPublicDeposit", envelope);
+  }
+}
+
 async function runDeposit(session: Session, plan: DepositPlan, report: Report): Promise<Receipt> {
-  const { kind, account } = plan.intent;
-  const envelope = plan.transaction.toXDR();
-  report(kind === "shield" ? "signHere" : "sign");
-  const signed = kind === "shield" ? await session.worker.call("signAsAccount", account, envelope) : await signWithAccount(envelope, account);
+  report(plan.signer === "varial" ? "sign" : "signHere");
+  const signed = await signDeposit(session, plan);
   report("submit");
   await session.worker.call("reserveDeposit", plan.counter, plan.expiryLedger);
   const delivery = new Delivery(plan.transaction, signed);

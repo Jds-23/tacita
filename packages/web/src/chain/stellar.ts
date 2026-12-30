@@ -2,6 +2,7 @@ import { Account, Address, Contract, Keypair, StrKey, type Transaction, Transact
 import { type Asset, assetById, contracts, network } from "../config";
 import { Malformed, NotLanded, isOutage } from "../errors";
 import type { DepositCall, PoolEvent } from "../wasm/client_wasm.js";
+import { poolDeposit } from "./deposit";
 import { decodeEvent, toHex } from "./events";
 import { type Ask, onOneServer } from "./servers";
 
@@ -169,15 +170,7 @@ export const buildDeposit = (owner: string, call: DepositCall): Promise<Prepared
 async function depositFrom(ask: Ask, owner: string, call: DepositCall): Promise<PreparedTransaction> {
   const account = await readAccount(ask, owner);
   const raw = new TransactionBuilder(account, { fee: INCLUSION_FEE, networkPassphrase: network.passphrase })
-    .addOperation(
-      new Contract(contracts.pool).call(
-        "deposit",
-        new Address(owner).toScVal(),
-        nativeToScVal(call.asset, { type: "u32" }),
-        nativeToScVal(BigInt(call.amount), { type: "u64" }),
-        xdr.ScVal.scvBytes(Uint8Array.from(call.inner.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16))),
-      ),
-    )
+    .addOperation(poolDeposit(owner, call))
     .setTimeout(DEPOSIT_TIMEOUT_SECONDS)
     .build();
   const simulation = await ask((server) => server.simulateTransaction(raw));

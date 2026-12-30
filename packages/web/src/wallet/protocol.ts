@@ -27,6 +27,7 @@ export interface Snapshot {
   readonly reservedUntil: number | undefined;
   readonly faucetRequest: FaucetRequest | undefined;
   readonly accounts: readonly DisposableAccount[];
+  readonly publicAddress: string;
 }
 
 export type SpendRequest =
@@ -68,6 +69,8 @@ export interface WalletApi {
   addAccount(): Promise<Snapshot>;
   signAsAccount(address: string, envelope: string): Promise<string>;
   revealAccount(address: string, passphrase: string): Promise<string>;
+  signPublicDeposit(envelope: string): Promise<string>;
+  revealPublicAccount(passphrase: string): Promise<string>;
 }
 
 export type Method = keyof WalletApi;

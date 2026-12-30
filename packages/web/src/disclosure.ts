@@ -18,6 +18,8 @@ const SHORT_LENGTH = 6;
 const LANDING = "The ledger it lands in";
 const PENDING = "Set when you review";
 
+export const PUBLIC_ACCOUNT_NOTICE = "This account is public. Everything done with it can be linked together.";
+
 export const shorten = (text: string, length = SHORT_LENGTH): string => `${text.slice(0, length)}…${text.slice(-length)}`;
 
 export const amountLabel = (units: bigint, asset: number): string => (units > 0n ? describe(units, asset) : `Amount of ${assetById(asset).code}`);
@@ -28,11 +30,11 @@ const crowdCaution = (crowd: number, asset: number): string => {
   return `${pool} can be the source of this money. An unusual amount or quick timing can still point to you.`;
 };
 
-function describeDeposit(intent: Extract<Intent, { kind: "deposit" }>, plan: Plan | undefined): Disclosure {
+function describeDeposit(intent: Extract<Intent, { kind: "deposit" }>, plan: Plan | undefined, isOwnPublic: boolean): Disclosure {
   return {
     headline: "A deposit is public. Privacy starts after it.",
     visible: [
-      { label: "Your Stellar account", value: intent.account ? shorten(intent.account) : "The account you connect" },
+      { label: isOwnPublic ? "Your public account" : "Your Stellar account", value: intent.account ? shorten(intent.account) : "The account you connect" },
       { label: "Asset and amount", value: amountLabel(intent.units, intent.asset) },
       { label: "Time", value: LANDING },
       ...(plan?.kind === "deposit" ? [{ label: "Highest network fee", value: `${formatUnits(plan.networkFee, assetById(1))} XLM` }] : []),
@@ -41,7 +43,7 @@ function describeDeposit(intent: Extract<Intent, { kind: "deposit" }>, plan: Pla
       { label: "Your private address", value: "Never written on chain" },
       { label: "What you do with it next", value: "Later spends do not name this deposit" },
     ],
-    caution: "Everyone can see that this account put money into the pool.",
+    caution: `Everyone can see that this account put money into the pool.${isOwnPublic ? ` ${PUBLIC_ACCOUNT_NOTICE}` : ""}`,
   };
 }
 
@@ -80,21 +82,21 @@ function describeTransfer(intent: Extract<Intent, { kind: "transfer" }>, plan: P
   };
 }
 
-function describeWithdrawal(intent: Extract<Intent, { kind: "withdraw" }>, plan: Plan | undefined, crowd: number): Disclosure {
+function describeWithdrawal(intent: Extract<Intent, { kind: "withdraw" }>, plan: Plan | undefined, crowd: number, isOwnPublic: boolean): Disclosure {
   return {
     headline: "The money comes out in public. Its past stays sealed.",
     visible: [
-      { label: "Recipient account", value: intent.recipient ? shorten(intent.recipient) : "The account you enter" },
+      { label: isOwnPublic ? "Your public account" : "Recipient account", value: intent.recipient ? shorten(intent.recipient) : "The account you enter" },
       { label: "Asset and amount", value: amountLabel(intent.units, intent.asset) },
       { label: "Relayer fee", value: plan?.kind === "spend" ? describe(plan.terms.fee, intent.asset) : PENDING },
       { label: "Time", value: LANDING },
     ],
     hidden: [
-      { label: "Who withdrew", value: "You" },
+      ...(isOwnPublic ? [] : [{ label: "Who withdrew", value: "You" }]),
       { label: "Where the money came from", value: "The note you spend is not named" },
       { label: "What you have left", value: "Your remaining balance" },
     ],
-    caution: `${crowdCaution(crowd, intent.asset)} Withdrawing to an account you deposited from links the two.`,
+    caution: `${crowdCaution(crowd, intent.asset)} ${isOwnPublic ? PUBLIC_ACCOUNT_NOTICE : "Withdrawing to an account you deposited from links the two."}`,
   };
 }
 
@@ -172,17 +174,17 @@ function describeMerge(plan: Extract<Plan, { kind: "spend" }>): Disclosure {
   };
 }
 
-export function disclose(intent: Intent, crowd: number, plan?: Plan): Disclosure {
+export function disclose(intent: Intent, crowd: number, plan?: Plan, publicAddress?: string): Disclosure {
   if (plan?.kind === "spend" && plan.mergesLeft > 0) return describeMerge(plan);
   switch (intent.kind) {
     case "faucet":
       return describeFaucet(intent, plan);
     case "deposit":
-      return describeDeposit(intent, plan);
+      return describeDeposit(intent, plan, intent.account !== "" && intent.account === publicAddress);
     case "transfer":
       return describeTransfer(intent, plan);
     case "withdraw":
-      return describeWithdrawal(intent, plan, crowd);
+      return describeWithdrawal(intent, plan, crowd, intent.recipient !== "" && intent.recipient === publicAddress);
     case "fund":
       return describeFunding(intent, plan, crowd);
     case "shield":
