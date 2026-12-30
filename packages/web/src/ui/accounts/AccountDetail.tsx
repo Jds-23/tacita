@@ -40,7 +40,8 @@ function TokenRow({ address, asset, ledger, state }: { address: string; asset: (
 
 function Strip({ state }: { state: Known }) {
   const unknown = balanceText(state);
-  const cell = (units: bigint | undefined): string => (units === undefined ? unknown : describe(units, nativeAsset.id, false));
+  const absent = state === "missing" ? "None" : unknown;
+  const cell = (units: bigint | undefined): string => (units === undefined ? absent : describe(units, nativeAsset.id, false));
   return (
     <section className="account-grid account-strip" aria-label="Balance of this account">
       <div>
