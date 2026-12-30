@@ -2,7 +2,7 @@ import { type Asset, assets, nativeAsset } from "../../config";
 import type { DisposableAccount, Snapshot } from "../../wallet/protocol";
 import { type Known, isPresent } from "../accountStates";
 import { availableOf, pendingOf } from "../pages/page";
-import type { Price } from "./usePrice";
+import { type Price, oneOf } from "./usePrice";
 import type { PublicBalances, Reading } from "./usePublicBalances";
 
 export type Place = "private" | "public" | "disposable";
@@ -82,11 +82,10 @@ export function unitsOfAsset(holdings: readonly Holding[], asset: Asset): Readin
   return gap ?? total;
 }
 
-export function valueOf({ asset, units }: Holding, holdings: readonly Holding[], price: Price): bigint | undefined {
+export function valueOf({ asset, units }: Holding, price: Price): bigint | undefined {
   if (typeof units !== "bigint") return undefined;
   if (asset.id === nativeAsset.id || units === 0n) return units;
-  const whole = unitsOfAsset(holdings, asset);
-  return price.kind === "ready" && typeof whole === "bigint" && whole > 0n ? (units * price.output) / whole : undefined;
+  return price.kind === "ready" ? (units * price.output) / oneOf(asset.id) : undefined;
 }
 
 export function totalOf(holdings: readonly Holding[], price: Price): bigint | undefined {
@@ -94,8 +93,9 @@ export function totalOf(holdings: readonly Holding[], price: Price): bigint | un
   if (typeof native !== "bigint") return undefined;
   if (otherAssets.length === 0) return native;
   const other = unitsOfAsset(holdings, pricedAsset);
+  if (other === 0n) return native;
   if (typeof other !== "bigint" || price.kind !== "ready") return undefined;
-  return native + price.output;
+  return native + (other * price.output) / oneOf(pricedAsset.id);
 }
 
 export function sumOf(values: readonly (bigint | undefined)[]): bigint | undefined {

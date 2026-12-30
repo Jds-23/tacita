@@ -36,8 +36,7 @@ function Holdings({ snapshot, isCurrent, publicAccount, onPublicAccount, isHidde
   const publicBalances = usePublicBalances(publicAccount, snapshot.ledger, round);
   const holdings = holdingsOf(snapshot, publicAccount, publicBalances, states);
   const priced = unitsOfAsset(holdings, pricedAsset);
-  const quoted = usePrice(pricedAsset.id, typeof priced === "bigint" ? priced : 0n, round);
-  const price = typeof priced === "bigint" ? quoted : ({ kind: "reading" } as const);
+  const price = usePrice(pricedAsset.id, typeof priced === "bigint" && priced > 0n, round);
   const show = shower(isHidden);
   return (
     <>

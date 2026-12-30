@@ -49,7 +49,7 @@ export function AssetsTable({ holdings, price, show, isCurrent, ledger, reserved
         <tbody>
           {rows.map((holding) => {
             const { asset, place, units, pending, note } = holding;
-            const share = shareOf(valueOf(holding, holdings, price), total);
+            const share = shareOf(valueOf(holding, price), total);
             const { page, label } = OPENS[place];
             const isSealed = place === "private";
             return (

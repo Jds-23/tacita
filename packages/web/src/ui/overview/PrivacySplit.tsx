@@ -28,7 +28,7 @@ function Ring({ share }: { share: number | undefined }) {
 export function PrivacySplit({ holdings, price, show }: { holdings: readonly Holding[]; price: Price; show: Show }) {
   const total = totalOf(holdings, price);
   const valueIn = (isPrivate: boolean): bigint | undefined =>
-    sumOf(holdings.filter(({ place }) => (place === "private") === isPrivate).map((holding) => valueOf(holding, holdings, price)));
+    sumOf(holdings.filter(({ place }) => (place === "private") === isPrivate).map((holding) => valueOf(holding, price)));
   const sealed = valueIn(true);
   const open = valueIn(false);
   const share = shareOf(sealed, total);

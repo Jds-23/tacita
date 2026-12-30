@@ -24,7 +24,7 @@ function gapsOf(holdings: readonly Holding[], price: Price): string[] {
     .filter(({ units }) => typeof units !== "bigint")
     .map(({ place, asset, units }) => `${asset.code}, ${PLACE_NAMES[place].toLowerCase()}: ${units === "reading" ? "still being read" : units === "failed" ? "could not be read" : "not read yet"}.`);
   if (price.kind === "failed") gaps.push(`No ${pricedAsset.code} price. ${price.message}`);
-  if (price.kind === "reading") gaps.push(`The ${pricedAsset.code} price is still being read.`);
+  if (price.kind === "reading" && unitsOfAsset(holdings, pricedAsset) !== 0n) gaps.push(`The ${pricedAsset.code} price is still being read.`);
   return gaps;
 }
 
@@ -58,7 +58,7 @@ function Total({ holdings, price, snapshot, isCurrent, publicAccount, show }: Po
       )}
       {!isCurrent && <p className="hint">{notCurrentText(snapshot.ledger)}</p>}
       {total !== undefined && typeof held === "bigint" && held > 0n && (
-        <p className="hint">Estimate: {pricedAsset.code} at the pool's swap price for the whole amount, price impact included.</p>
+        <p className="hint">Estimate: {pricedAsset.code} at the swap price of 1 {pricedAsset.code}, without price impact.</p>
       )}
       <p className="hint">{publicAccount ? "Private, public account and disposable accounts." : "Private and disposable accounts. No public account is connected."} Disposable accounts count XLM only.</p>
       {waiting.length > 0 && (
@@ -73,7 +73,7 @@ function Total({ holdings, price, snapshot, isCurrent, publicAccount, show }: Po
 function Cell({ place, ...props }: PortfolioProps & { place: Place }) {
   const { holdings, price, snapshot, isCurrent, publicAccount, show, onPublicAccount } = props;
   const own = holdings.filter((holding) => holding.place === place);
-  const share = shareOf(sumOf(own.map((holding) => valueOf(holding, holdings, price))), totalOf(holdings, price));
+  const share = shareOf(sumOf(own.map((holding) => valueOf(holding, price))), totalOf(holdings, price));
   const count = snapshot.accounts.length;
   const isDisconnected = place === "public" && !publicAccount;
   return (
