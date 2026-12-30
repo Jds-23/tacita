@@ -36,9 +36,10 @@ export const BlendRisk = {
 export interface BlendReading {
   readonly asks: readonly string[];
   readonly risks: readonly string[];
+  readonly isClear: boolean;
 }
 
-const UNREADABLE: BlendReading = { asks: ["Something this wallet cannot explain"], risks: [BlendRisk.uncommon] };
+const UNREADABLE: BlendReading = { asks: ["Something this wallet cannot explain"], risks: [BlendRisk.uncommon], isClear: false };
 
 function readRequest(value: unknown): BlendReading {
   const { address, amount, request_type: type } = (value ?? {}) as Record<string, unknown>;
@@ -46,7 +47,7 @@ function readRequest(value: unknown): BlendReading {
   if (!action || typeof address !== "string" || typeof amount !== "bigint" || amount < 0n) return UNREADABLE;
   const asset = assets.find(({ contract }) => contract === address);
   const risks = type === BORROW ? [BlendRisk.borrowing] : type === WITHDRAW_COLLATERAL ? [BlendRisk.collateral] : [];
-  return { asks: [action(asset ? `${formatUnits(amount, asset)} ${asset.code}` : `${amount} units of the token ${address}`)], risks };
+  return { asks: [action(asset ? `${formatUnits(amount, asset)} ${asset.code}` : `${amount} units of the token ${address}`)], risks, isClear: true };
 }
 
 export function readBlend({ contractAddress, functionName, args }: xdr.InvokeContractArgs, account: string): BlendReading | undefined {
@@ -63,5 +64,6 @@ export function readBlend({ contractAddress, functionName, args }: xdr.InvokeCon
   return {
     asks: [...(call.isLoan ? ["Take a flash loan"] : []), ...readings.flatMap(({ asks }) => asks)],
     risks: [...(call.isLoan ? [BlendRisk.borrowing] : []), ...readings.flatMap(({ risks }) => risks), ...(involvesOthers ? [BlendRisk.otherParty] : [])],
+    isClear: !call.isLoan && !involvesOthers && readings.length > 0 && readings.every(({ isClear }) => isClear),
   };
 }

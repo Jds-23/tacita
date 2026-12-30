@@ -2,10 +2,10 @@ import { FeeBumpTransaction, StrKey, TransactionBuilder, hash, inspectAuthEntry,
 import type { SignRequest } from "../../../connect/src/protocol";
 import { formatUnits } from "../amount";
 import { toHex } from "../chain/events";
-import { assets, network } from "../config";
+import { assets, blendPools, network } from "../config";
 import type { AuthorizationPreimage } from "../wallet/accounts";
 import type { ContractCall, Detail, Review, Step } from "./api";
-import { readBlend } from "./blend";
+import { type BlendReading, readBlend } from "./blend";
 import { InvalidRequest } from "./channel";
 import {
   accountId,
@@ -37,6 +37,10 @@ import {
 const MAXIMUM_XDR_LENGTH = 200_000;
 const MAXIMUM_SIGNATURES = 20;
 const MAXIMUM_CALL_DEPTH = 16;
+const USUAL_VALIDITY_SECONDS = 3_600;
+const MILLISECONDS = 1_000;
+const TRANSFER = "transfer";
+const GIVEN_HERE = "given by this signature";
 const NEW_CONTRACT = "New contract";
 const CREATE_NAME = "create contract";
 
@@ -58,7 +62,7 @@ interface TokenCall {
 }
 
 const TOKEN_MOVES: ReadonlyMap<string, TokenCall> = new Map([
-  ["transfer", { owner: 0, amount: 2 }],
+  [TRANSFER, { owner: 0, amount: 2 }],
   ["transfer_from", { owner: 1, amount: 3 }],
   ["burn", { owner: 0, amount: 1 }],
   ["burn_from", { owner: 1, amount: 2 }],
@@ -93,6 +97,7 @@ interface CallScope {
 
 interface Body {
   readonly title: string;
+  readonly plain?: readonly string[] | undefined;
   readonly details: readonly Detail[];
   readonly calls?: readonly ContractCall[];
   readonly danger?: string | undefined;
@@ -111,9 +116,11 @@ interface Content {
   readonly signatures: number;
 }
 
-type AuthorizedCall = Pick<ContractCall, "contract" | "name" | "arguments" | "asks">;
+type AuthorizedCall = Pick<ContractCall, "contract" | "name" | "plain" | "arguments" | "asks">;
 
 const detail = (label: string, value: string | number | bigint): Detail => ({ label, value: String(value) });
+
+const notable = (label: string, value: string | number | bigint): Detail => ({ ...detail(label, value), isNotable: true });
 
 const optional = <Value>(label: string, value: Value | null, show: (value: Value) => string | number): Detail[] =>
   value === null ? [] : [detail(label, show(value))];
@@ -138,6 +145,28 @@ function argumentsOf({ contractAddress, functionName, args }: xdr.InvokeContract
   });
 }
 
+function plainCall({ contractAddress, functionName, args }: xdr.InvokeContractArgs, blend: BlendReading | undefined, account: string): string | undefined {
+  const contract = plainAddress(contractAddress);
+  if (blend) return blend.isClear ? `${blend.asks.join("; ")} on ${blendPools.get(contract) ?? contract}` : undefined;
+  const token = assets.find((listed) => listed.contract === contract);
+  const [from, to, quantity, ...rest] = args;
+  if (!token || functionName.toString() !== TRANSFER || rest.length > 0 || !isAddress(from, account)) return undefined;
+  if (to?.type !== "scvAddress" || quantity?.type !== "scvI128") return undefined;
+  const moved = scValToBigInt(quantity);
+  return moved < 0n ? undefined : `Send ${formatUnits(moved, token)} ${token.code} to ${named(plainAddress(to.address))}`;
+}
+
+function plainTree({ plain, calls }: Pick<ContractCall, "plain" | "calls">): readonly string[] | undefined {
+  if (plain === undefined) return undefined;
+  const lines = [plain];
+  for (const call of calls) {
+    const inner = plainTree(call);
+    if (!inner) return undefined;
+    lines.push(...inner);
+  }
+  return lines;
+}
+
 function describeInvocation(call: xdr.InvokeContractArgs, scope: CallScope, isNested: boolean): AuthorizedCall {
   const name = call.functionName.toString();
   const move = TOKEN_MOVES.get(name);
@@ -146,7 +175,7 @@ function describeInvocation(call: xdr.InvokeContractArgs, scope: CallScope, isNe
   if (ADMIN_CALLS.has(name)) scope.dangers.add(Danger.admin);
   const blend = readBlend(call, scope.account);
   for (const risk of blend?.risks ?? []) scope.dangers.add(risk);
-  return { contract: named(plainAddress(call.contractAddress)), name: text(call.functionName), arguments: argumentsOf(call), asks: blend?.asks ?? [] };
+  return { contract: named(plainAddress(call.contractAddress)), name: text(call.functionName), plain: plainCall(call, blend, scope.account), arguments: argumentsOf(call), asks: blend?.asks ?? [] };
 }
 
 function describeCreation(
@@ -162,6 +191,7 @@ function describeCreation(
   return {
     contract: NEW_CONTRACT,
     name: CREATE_NAME,
+    plain: undefined,
     asks: [],
     arguments: [executable(code), ...from, ...constructorArgs.map((value) => `constructor argument ${scValue(value)}`)],
   };
@@ -196,7 +226,7 @@ const callDetails = (call: AuthorizedCall): Detail[] => [
 function describeAuthorization(entry: xdr.SorobanAuthorizationEntry, source: string, account: string): string {
   const info = inspectAuthEntry(entry);
   if (info.credentialType === "sourceAccount") {
-    return source === account ? "given by this signature" : `given by the signature of ${source}`;
+    return source === account ? GIVEN_HERE : `given by the signature of ${source}`;
   }
   const signers = info.signers.map(({ address, signed }) => `${named(address)} (${signed ? "signed" : "not signed"})`);
   return `given separately by ${signers.join(", ")}, nonce ${info.nonce}, until ledger ${info.signatureExpirationLedger}`;
@@ -210,11 +240,11 @@ function isWholeCall(host: xdr.HostFunction, tree: xdr.SorobanAuthorizedInvocati
   );
 }
 
-function describeHost(host: xdr.HostFunction, scope: CallScope): Body {
+function describeHost(host: xdr.HostFunction, scope: CallScope): Omit<Body, "plain"> & { readonly plain?: string | undefined } {
   switch (host.type) {
     case "hostFunctionTypeInvokeContract": {
       const call = describeInvocation(host.invokeContract, scope, false);
-      return { title: `Call ${call.name}`, details: callDetails(call) };
+      return { title: `Call ${call.name}`, plain: call.plain, details: callDetails(call) };
     }
     case "hostFunctionTypeCreateContract":
       return { title: "Create a contract", details: callDetails(describeCreation(host.createContract, [], scope)) };
@@ -231,11 +261,19 @@ function describeHost(host: xdr.HostFunction, scope: CallScope): Body {
 
 function describeHostFunction({ hostFunction, auth }: xdr.InvokeHostFunctionOp, source: string, account: string): Body {
   const scope: CallScope = { account, dangers: new Set() };
-  const { title, details } = describeHost(hostFunction, scope);
+  const { title, plain, details } = describeHost(hostFunction, scope);
   const wholeCall = auth.findIndex(({ rootInvocation }) => isWholeCall(hostFunction, rootInvocation));
-  const calls = auth.map(({ rootInvocation }, index) => describeTree(rootInvocation, scope, index !== wholeCall));
-  const permissions = auth.map((entry, index) => detail(`Authorization ${index + 1}`, describeAuthorization(entry, source, account)));
-  return { title, details: [...details, ...permissions], calls, danger: warnings(scope.dangers) };
+  const trees = auth.map(({ rootInvocation }, index) => describeTree(rootInvocation, scope, index !== wholeCall));
+  const calls = trees.flatMap((tree, index) => (index === wholeCall ? tree.calls : [tree]));
+  const givers = auth.map((entry) => describeAuthorization(entry, source, account));
+  const isWhole = trees.every((_, index) => index === wholeCall) && givers.every((giver) => giver === GIVEN_HERE);
+  return {
+    title,
+    plain: isWhole ? plainTree({ plain, calls }) : undefined,
+    details: [...details, ...givers.map((giver, index) => detail(`Authorization ${index + 1}`, giver))],
+    calls,
+    danger: warnings(scope.dangers),
+  };
 }
 
 function describeOptions(options: xdr.SetOptionsOp): Body {
@@ -272,17 +310,19 @@ function describeOperation(
       const { destination, startingBalance } = body.createAccountOp;
       return {
         title: "Create an account",
+        plain: [`Create the account ${accountId(destination)} with ${units(startingBalance)} XLM`],
         details: [detail("New account", accountId(destination)), detail("Starting balance", `${units(startingBalance)} XLM (native)`)],
       };
     }
     case "payment": {
       const { destination, asset: paid, amount: quantity } = body.paymentOp;
-      return { title: "Send a payment", details: [detail("Amount", amount(quantity, paid)), detail("Destination", muxed(destination))] };
+      return { title: "Send a payment", plain: [`Send ${amount(quantity, paid)} to ${muxed(destination)}`], details: [detail("Amount", amount(quantity, paid)), detail("Destination", muxed(destination))] };
     }
     case "pathPaymentStrictReceive": {
       const { sendAsset, sendMax, destination, destAsset, destAmount, path } = body.pathPaymentStrictReceiveOp;
       return {
         title: "Convert and send a payment",
+        plain: [`Send at most ${amount(sendMax, sendAsset)}, so that ${muxed(destination)} receives ${amount(destAmount, destAsset)}`],
         details: [
           detail("Sends at most", amount(sendMax, sendAsset)),
           detail("Destination", muxed(destination)),
@@ -295,6 +335,7 @@ function describeOperation(
       const { sendAsset, sendAmount, destination, destAsset, destMin, path } = body.pathPaymentStrictSendOp;
       return {
         title: "Convert and send a payment",
+        plain: [`Send ${amount(sendAmount, sendAsset)}, so that ${muxed(destination)} receives at least ${amount(destMin, destAsset)}`],
         details: [
           detail("Sends", amount(sendAmount, sendAsset)),
           detail("Destination", muxed(destination)),
@@ -374,7 +415,7 @@ function describeOperation(
       };
     }
     case "accountMerge":
-      return { title: "Close the account", details: [detail("Destination of all XLM", muxed(body.destination))], danger: Danger.merge };
+      return { title: "Close the account", plain: [`Close the account and send all its XLM to ${muxed(body.destination)}`], details: [detail("Destination of all XLM", muxed(body.destination))], danger: Danger.merge };
     case "inflation":
       return { title: "Run inflation", details: [] };
     case "manageData": {
@@ -485,20 +526,26 @@ function describeMemo(memo: xdr.Memo): Detail {
     case "memoNone":
       return detail("Memo", "none");
     case "memoText":
-      return detail("Memo (text)", quoted(memo.text));
+      return notable("Memo (text)", quoted(memo.text));
     case "memoId":
-      return detail("Memo (number)", memo.id);
+      return notable("Memo (number)", memo.id);
     case "memoHash":
-      return detail("Memo (hash)", toHex(memo.hash.toBytes()));
+      return notable("Memo (hash)", toHex(memo.hash.toBytes()));
     case "memoReturn":
-      return detail("Memo (return hash)", toHex(memo.retHash.toBytes()));
+      return notable("Memo (return hash)", toHex(memo.retHash.toBytes()));
   }
 }
 
-const describeTimes = (bounds: xdr.TimeBounds | null): Detail[] => [
-  detail("Valid from", bounds && bounds.minTime > 0n ? moment(bounds.minTime) : "now"),
-  detail("Valid until", bounds && bounds.maxTime > 0n ? moment(bounds.maxTime) : "no time limit"),
-];
+function describeTimes(bounds: xdr.TimeBounds | null): Detail[] {
+  const now = BigInt(Math.floor(Date.now() / MILLISECONDS));
+  const from = bounds?.minTime ?? 0n;
+  const until = bounds?.maxTime ?? 0n;
+  const isUsualEnd = until > now && until <= now + BigInt(USUAL_VALIDITY_SECONDS);
+  return [
+    { ...detail("Valid from", from > 0n ? moment(from) : "now"), isNotable: from > now },
+    { ...detail("Valid until", until > 0n ? moment(until) : "no time limit"), isNotable: !isUsualEnd },
+  ];
+}
 
 const describeConditions = ({ ledgerBounds, minSeqNum, minSeqAge, minSeqLedgerGap, extraSigners }: xdr.PreconditionsV2): Detail[] => [
   ...optional("Valid ledgers", ledgerBounds, ({ minLedger, maxLedger }) => `from ${minLedger} ${maxLedger === 0 ? "without an end" : `to before ${maxLedger}`}`),
@@ -562,9 +609,10 @@ function contentOf(envelope: xdr.TransactionEnvelope): Content {
 function describeStep({ sourceAccount, body }: xdr.Operation, content: Content, account: string): Step {
   const shownSource = sourceAccount ? muxed(sourceAccount) : content.source;
   const source = sourceAccount ? baseAccount(sourceAccount) : content.sourceAccount;
-  const { title, details, calls, danger } = describeOperation(body, source, account, content.soroban);
+  const { title, plain, details, calls, danger } = describeOperation(body, source, account, content.soroban);
   return {
     title,
+    plain: shownSource === account ? plain : undefined,
     details: [...details, ...(shownSource === account ? [] : [detail("Acts for the account", shownSource)])],
     calls: calls ?? [],
     danger,
@@ -600,11 +648,10 @@ function decodeTransaction(encoded: string, account: string): Decoded {
   if (!isNeeded) throw new InvalidRequest("The transaction does not need a signature from this account.");
   const maySkipSequence = content.sourceAccount === account && (content.conditions?.minSeqNum ?? null) !== null;
   const details = [
-    detail("Transaction account", content.source),
-    detail("Maximum fee", `${units(BigInt(content.fee))} XLM`),
+    { ...detail("Transaction account", content.source), isNotable: content.source !== account },
     describeMemo(content.memo),
     ...describeTimes(content.timeBounds),
-    ...(content.conditions ? describeConditions(content.conditions) : []),
+    ...(content.conditions ? describeConditions(content.conditions).map((condition) => ({ ...condition, isNotable: true })) : []),
     detail("Sequence number", content.sequence),
     ...(content.soroban ? describeResources(content.soroban) : []),
     detail("Signatures already present", content.signatures),
@@ -613,7 +660,7 @@ function decodeTransaction(encoded: string, account: string): Decoded {
     const step = describeStep(operation, content, account);
     return index === 0 && maySkipSequence ? { ...step, danger: warnings(new Set([Danger.sequence, ...(step.danger ? [step.danger] : [])])) } : step;
   });
-  return { kind: "transaction", envelope: encoded, review: { address: account, details, steps } };
+  return { kind: "transaction", envelope: encoded, review: { address: account, fee: `${units(BigInt(content.fee))} XLM`, details, steps } };
 }
 
 function decodeAuthorization(encoded: string, account: string): Decoded {
@@ -630,12 +677,12 @@ function decodeAuthorization(encoded: string, account: string): Decoded {
   const scope: CallScope = { account, dangers: new Set() };
   const call = describeTree(content.invocation, scope, false);
   const details = [
-    detail("Authorizing account", isBound ? account : "The request does not name the account it is for."),
-    detail("Valid until ledger", content.signatureExpirationLedger),
+    { ...detail("Authorizing account", isBound ? account : "The request does not name the account it is for."), isNotable: !isBound },
+    notable("Valid until ledger", content.signatureExpirationLedger),
     detail("Nonce", content.nonce),
   ];
-  const step: Step = { title: `Authorize ${call.name}`, details: callDetails(call), calls: call.calls, danger: warnings(scope.dangers) };
-  return { kind: "authEntry", preimage, review: { address: account, details, steps: [step] } };
+  const step: Step = { title: `Authorize ${call.name}`, plain: plainTree(call), details: callDetails(call), calls: call.calls, danger: warnings(scope.dangers) };
+  return { kind: "authEntry", preimage, review: { address: account, fee: undefined, details, steps: [step] } };
 }
 
 export function decodeRequest(request: SignRequest): Decoded {

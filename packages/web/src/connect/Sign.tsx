@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 import type { SignRequest } from "../../../connect/src/protocol";
 import type { DisposableAccount } from "../wallet/protocol";
-import type { ContractCall, Detail, Review, Step } from "./api";
+import type { ContractCall, Detail, Review, SigningApi, Step } from "./api";
 import { Problem } from "../ui/common";
-import { Decision, type Place, Title, readable } from "./parts";
-import type { Signer } from "./signer";
+import { Decision, type Level, type Place, Title, readable } from "./parts";
 import type { Trust } from "./source";
 
 const TITLES: Record<SignRequest["kind"], string> = { transaction: "Sign a transaction", authEntry: "Sign an authorization" };
@@ -53,29 +52,50 @@ function Calls({ calls, label }: { calls: readonly ContractCall[]; label: string
   );
 }
 
-function StepItem({ step, position }: { step: Step; position: number }) {
+const isShown = ({ isNotable }: Detail): boolean => isNotable === true;
+
+function StepItem({ step, position, level }: { step: Step; position: number; level: Level }) {
+  const number = position + 1;
+  const Heading = level === 1 ? "h2" : "h3";
+  const [line = step.title, ...inner] = step.plain ?? [];
   return (
-    <li data-step={position + 1}>
-      <h2>
-        {position + 1}. {readable(step.title)}
-      </h2>
-      {step.danger !== undefined && <p className="problem">{readable(step.danger)}</p>}
-      <Details details={step.details} />
-      <Calls calls={step.calls} label="Contract calls" />
+    <li data-step={number}>
+      <Heading>
+        {number}. {readable(line)}
+      </Heading>
+      {inner.map((text, order) => (
+        <p key={order}>As part of this: {readable(text)}</p>
+      ))}
+      {step.danger !== undefined && <p className="connect-flag">This step has a warning, shown above.</p>}
+      {!step.plain && <p className="connect-note">This wallet has no plain words for this step.</p>}
+      {step.details.length + step.calls.length > 0 && (
+        <details open={!step.plain}>
+          <summary>Details of step {number}</summary>
+          <Details details={step.details} />
+          <Calls calls={step.calls} label="Contract calls" />
+        </details>
+      )}
     </li>
   );
 }
 
-function dangerSummary(steps: readonly Step[]): string | undefined {
-  const risky = steps.flatMap(({ danger }, position) => (danger === undefined ? [] : [position + 1]));
-  if (risky.length === 0) return undefined;
-  return `Read the warning in ${risky.length === 1 ? "step" : "steps"} ${risky.join(", ")} before you approve.`;
+const stepNames = (steps: readonly number[]): string => `${steps.length === 1 ? "step" : "steps"} ${steps.join(", ")}`;
+
+const numbersOf = (steps: readonly Step[], isMeant: (step: Step) => boolean): number[] => steps.flatMap((step, position) => (isMeant(step) ? [position + 1] : []));
+
+function warningsOf(steps: readonly Step[]): ReadonlyMap<string, readonly number[]> {
+  const warnings = new Map<string, readonly number[]>();
+  steps.forEach(({ danger }, position) => {
+    if (danger !== undefined) warnings.set(danger, [...(warnings.get(danger) ?? []), position + 1]);
+  });
+  return warnings;
 }
 
 interface SignProps {
   readonly place: Place;
+  readonly level?: Level;
   readonly trust: Trust;
-  readonly signer: Signer;
+  readonly signer: SigningApi;
   readonly request: SignRequest;
   readonly accounts: readonly DisposableAccount[];
   readonly connected: string | undefined;
@@ -84,7 +104,7 @@ interface SignProps {
   readonly onDecline: () => void;
 }
 
-export function Sign({ place, trust, signer, request, accounts, connected, onSigned, onFailed, onDecline }: SignProps) {
+export function Sign({ place, level = 1, trust, signer, request, accounts, connected, onSigned, onFailed, onDecline }: SignProps) {
   const [review, setReview] = useState<Review>();
   const [isSigning, setIsSigning] = useState(false);
   useEffect(() => {
@@ -104,21 +124,26 @@ export function Sign({ place, trust, signer, request, accounts, connected, onSig
   if (!review) {
     return (
       <section className="sheet stack" aria-label="Signing request">
-        <Title>{TITLES[request.kind]}</Title>
+        <Title level={level}>{TITLES[request.kind]}</Title>
         <p role="status">Reading the request…</p>
-        <div className="connect-decision">
-          <button type="button" className="secondary" onClick={onDecline}>
-            Decline
-          </button>
+        <div className="connect-bar">
+          <div className="connect-decision">
+            <button type="button" className="secondary" onClick={onDecline}>
+              Decline
+            </button>
+          </div>
         </div>
       </section>
     );
   }
   const account = accounts.find(({ address }) => address === review.address);
-  const warning = dangerSummary(review.steps);
+  const warnings = [...warningsOf(review.steps)];
+  const flagged = numbersOf(review.steps, ({ danger }) => danger !== undefined);
+  const unexplained = numbersOf(review.steps, ({ plain }) => plain === undefined);
+  const hidden = review.details.filter((entry) => !isShown(entry));
   return (
     <section className="sheet stack" aria-label="Signing request">
-      <Title>{TITLES[request.kind]}</Title>
+      <Title level={level}>{TITLES[request.kind]}</Title>
       <p>{EFFECTS[request.kind]}</p>
       <div className="connect-signer">
         <span className="field-label">Signs with {account ? `account ${account.index + 1}` : "the account"}</span>
@@ -130,14 +155,37 @@ export function Sign({ place, trust, signer, request, accounts, connected, onSig
           This {place} has not connected this account to this app since it was opened. Check that it is the account you use there.
         </p>
       )}
-      <Details details={review.details} />
+      {warnings.length > 0 && (
+        <ul className="connect-warnings" aria-label="Warnings">
+          {warnings.map(([text, steps]) => (
+            <li key={text} className="problem">
+              <strong>Warning for {stepNames(steps)}.</strong> {readable(text)}
+            </li>
+          ))}
+        </ul>
+      )}
       <ol className="connect-steps" aria-label="Steps">
         {review.steps.map((step, position) => (
-          <StepItem key={position} step={step} position={position} />
+          <StepItem key={position} step={step} position={position} level={level} />
         ))}
       </ol>
-      {warning && <p className="problem">{warning}</p>}
-      <Decision action={isSigning ? "Signing…" : "Approve"} trust={trust} isBlocked={isSigning || !account} onAccept={approve} onDecline={onDecline} />
+      <Details details={review.details.filter(isShown)} />
+      {hidden.length > 0 && (
+        <details>
+          <summary>Details of the whole request</summary>
+          <Details details={hidden} />
+        </details>
+      )}
+      <Decision action={isSigning ? "Signing…" : "Approve"} trust={trust} isBlocked={isSigning || !account} onAccept={approve} onDecline={onDecline}>
+        {flagged.length > 0 && <p className="connect-flag">Read the warning for {stepNames(flagged)} before you approve.</p>}
+        {unexplained.length > 0 && <p className="connect-flag">This wallet cannot explain {stepNames(unexplained)}. Read all of it before you approve.</p>}
+        {(review.fee !== undefined || review.steps.length > 1) && (
+          <p className="connect-total">
+            {review.steps.length > 1 && <span>{review.steps.length} steps</span>}
+            {review.fee !== undefined && <span>Maximum fee {readable(review.fee)}</span>}
+          </p>
+        )}
+      </Decision>
     </section>
   );
 }

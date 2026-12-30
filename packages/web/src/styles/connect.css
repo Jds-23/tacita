@@ -1,0 +1,53 @@
+.connect-title {
+  font-size: 1.5rem;
+}
+
+.connect-title:focus {
+  outline: none;
+}
+
+.connect-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: grid;
+  gap: 8px;
+  margin: 0 calc(-1 * clamp(18px, 2.6vw, 28px)) calc(-1 * clamp(18px, 2.6vw, 28px));
+  padding: 12px clamp(18px, 2.6vw, 28px) 16px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--radius) var(--radius);
+  background: var(--sheet);
+}
+
+.connect-total {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 16px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.connect-flag {
+  color: var(--danger);
+  font-size: 0.9375rem;
+  font-weight: 620;
+}
+
+.connect-warnings {
+  display: grid;
+  gap: 8px;
+}
+
+details > summary {
+  display: list-item;
+  align-content: center;
+  min-height: 44px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.connect-steps h3 {
+  font-size: 1.0625rem;
+  line-height: 1.3;
+}

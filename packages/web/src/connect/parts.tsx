@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
+import "../styles/connect.css";
 import type { Trust } from "./source";
 
 const GUARD_MILLISECONDS = 700;
@@ -9,13 +10,16 @@ export const readable = (text: string): string => text.replace(UNSEEN_CHARACTERS
 
 export type Place = "window" | "tab";
 
-export function Title({ children }: { children: ReactNode }) {
+export type Level = 1 | 2;
+
+export function Title({ level = 1, children }: { level?: Level; children: ReactNode }) {
+  const Heading = level === 1 ? "h1" : "h2";
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
   return (
-    <h1 ref={heading} tabIndex={-1}>
+    <Heading ref={heading} tabIndex={-1} className="connect-title">
       {children}
-    </h1>
+    </Heading>
   );
 }
 
@@ -67,14 +71,16 @@ interface DecisionProps {
   readonly isBlocked: boolean;
   readonly onAccept: () => void;
   readonly onDecline: () => void;
+  readonly children?: ReactNode;
 }
 
-export function Decision({ action, trust, isBlocked, onAccept, onDecline }: DecisionProps) {
+export function Decision({ action, trust, isBlocked, onAccept, onDecline, children }: DecisionProps) {
   const { isReady, allows } = useGuard();
   const [isTrustedAnyway, setIsTrustedAnyway] = useState(false);
   const isRefused = trust === "scam" || (trust === "mismatch" && !isTrustedAnyway);
   return (
-    <>
+    <div className="connect-bar">
+      {children}
       {trust === "mismatch" && (
         <label className="connect-override">
           <input type="checkbox" checked={isTrustedAnyway} onChange={({ target }) => setIsTrustedAnyway(target.checked)} />
@@ -89,6 +95,6 @@ export function Decision({ action, trust, isBlocked, onAccept, onDecline }: Deci
           {action}
         </button>
       </div>
-    </>
+    </div>
   );
 }
