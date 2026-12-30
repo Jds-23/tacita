@@ -11,7 +11,7 @@ import type { OpenRequest, Trust } from "../../connect/source";
 import { shorten } from "../../disclosure";
 import { messageOf } from "../../errors";
 import type { Intent } from "../../operation";
-import type { Snapshot } from "../../wallet/protocol";
+import type { DisposableAccount, Snapshot } from "../../wallet/protocol";
 import { spendable, useAccountStates } from "../accountStates";
 import { FIRST_FUNDING } from "../accounts/funding";
 import { ExplorerLink, Problem } from "../common";
@@ -22,6 +22,7 @@ import { type PageProps, availableOf, pendingOf } from "./page";
 import "../../styles/flow.css";
 
 const PANEL_LEVEL = 2;
+const NO_ACCOUNTS: readonly DisposableAccount[] = [];
 
 const nameOf = ({ accounts }: Snapshot, address: string): string => {
   const known = accounts.find((account) => account.address === address);
@@ -99,7 +100,7 @@ function NewAccount({ connection, state: { created }, snapshot, id, trust, onRev
         onDecline={decline}
       >
         <p className="connect-caution" role="note">
-          Using the same amount in the app right after funding makes this account easier to link to your sealed balance.
+          The public history shows that this account was funded from the pool. Using the same amount, or using it soon after, makes this account easier to link to your sealed balance.
         </p>
       </Decision>
     </>
@@ -160,13 +161,22 @@ interface ShieldBackProps {
 
 function ShieldBack({ parted: { address, origin, reason }, snapshot, onReview, onClose }: ShieldBackProps) {
   const [account] = useState(() => [{ index: 0, address }]);
-  const state = useAccountStates(account, snapshot.ledger)[address];
+  const [isAsked, setIsAsked] = useState(false);
+  const state = useAccountStates(isAsked ? account : NO_ACCOUNTS, snapshot.ledger)[address];
   const free = spendable(state) ?? 0n;
   return (
     <section className="connect-request stack" aria-label="After the connection">
       <Title level={PANEL_LEVEL}>{readable(origin)} is not connected</Title>
       <p role="status">{readable(reason)}</p>
-      {state === undefined && <p>Reading the balance of {nameOf(snapshot, address)}…</p>}
+      {!isAsked && (
+        <>
+          <button type="button" className="primary" onClick={() => setIsAsked(true)}>
+            Check what can go back
+          </button>
+          <p className="hint">This asks a Stellar server about {nameOf(snapshot, address)}, so that server learns its address together with your IP address.</p>
+        </>
+      )}
+      {isAsked && state === undefined && <p>Reading the balance of {nameOf(snapshot, address)}…</p>}
       {state === "failed" && <Problem>The balance of {nameOf(snapshot, address)} could not be read.</Problem>}
       {state !== undefined && state !== "failed" && (
         <p>
