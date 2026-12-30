@@ -4,7 +4,6 @@ import type { Intent } from "../../operation";
 import { type Known, isPresent } from "../accountStates";
 
 export const FIRST_FUNDING = 5n * 10n ** BigInt(nativeAsset.decimals);
-const FEE_ALLOWANCE = 10n ** BigInt(nativeAsset.decimals - 1);
 
 export type Mode = "fund" | "shield";
 
@@ -12,12 +11,6 @@ export interface Choice {
   readonly mode: Mode;
   readonly address: string;
   readonly amount: string;
-}
-
-export function spendable(state: Known): bigint {
-  if (!isPresent(state)) return 0n;
-  const free = state.balance - state.reserve - FEE_ALLOWANCE;
-  return free > 0n ? free : 0n;
 }
 
 function unitsOf(amount: string): bigint {

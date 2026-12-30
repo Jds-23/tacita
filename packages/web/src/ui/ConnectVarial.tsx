@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { WALLET_NAME, WALLET_URL, WalletMissing, connectAccount } from "../../chain/account";
-import { messageOf } from "../../errors";
-import { Problem } from "../common";
+import { WALLET_NAME, WALLET_URL, WalletMissing, connectAccount } from "../chain/account";
+import { messageOf } from "../errors";
+import { Problem } from "./common";
 
 export function ConnectVarial({ label, className, onConnected }: { label: string; className: string; onConnected: (address: string) => void }) {
   const [problem, setProblem] = useState<unknown>();

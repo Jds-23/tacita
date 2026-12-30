@@ -3,7 +3,7 @@ import { assets, nativeAsset } from "../../config";
 import type { Snapshot } from "../../wallet/protocol";
 import { type Show, notCurrentText } from "./amounts";
 import { Bar } from "./Bar";
-import { ConnectVarial } from "./ConnectVarial";
+import { ConnectVarial } from "../ConnectVarial";
 import { type Holding, PLACE_NAMES, type Place, pricedAsset, shareOf, sumOf, totalOf, unitsOfAsset, valueOf } from "./holdings";
 import type { Price } from "./usePrice";
 

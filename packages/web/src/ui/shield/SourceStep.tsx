@@ -1,3 +1,4 @@
+import { detailOf } from "../accounts/names";
 import { describe } from "../../amount";
 import { WALLET_NAME } from "../../chain/account";
 import { assets, nativeAsset } from "../../config";
@@ -55,7 +56,7 @@ export function SourceStep({ snapshot, publicAccount, funds, states, onChoose }:
               value={balanceText(states[address])}
               action={`Shield ${nativeAsset.code}`}
               isDisabled={!isPresent(states[address])}
-              onChoose={() => onChoose(address)}
+              onChoose={() => onChoose(detailOf({ index, address }))}
             />
           ))}
         </>

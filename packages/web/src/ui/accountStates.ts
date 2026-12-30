@@ -26,6 +26,14 @@ export function useAccountStates(accounts: readonly DisposableAccount[], ledger:
 
 export const isPresent = (state: Known): state is AccountState => typeof state === "object";
 
+const FEE_ALLOWANCE = 10n ** BigInt(nativeAsset.decimals - 1);
+
+export function spendable(state: Known): bigint | undefined {
+  if (!isPresent(state)) return undefined;
+  const free = state.balance - state.reserve - FEE_ALLOWANCE;
+  return free > 0n ? free : 0n;
+}
+
 export function balanceText(state: Known): string {
   if (state === undefined) return "Reading…";
   if (state === "failed") return "Could not be read";

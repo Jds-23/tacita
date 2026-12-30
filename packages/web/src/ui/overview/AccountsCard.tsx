@@ -6,7 +6,7 @@ import { type Known, balanceText } from "../accountStates";
 import { ExplorerLink } from "../common";
 import { hrefOf } from "../route";
 import { HIDDEN_AMOUNT } from "./amounts";
-import { ConnectVarial } from "./ConnectVarial";
+import { ConnectVarial } from "../ConnectVarial";
 
 const SHOWN_ACCOUNTS = 3;
 const ADDRESS_LENGTH = 6;

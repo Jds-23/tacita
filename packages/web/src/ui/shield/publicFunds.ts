@@ -3,8 +3,7 @@ import { describe } from "../../amount";
 import { accountState, publicBalance } from "../../chain/stellar";
 import { assets, nativeAsset } from "../../config";
 import { NotLanded } from "../../errors";
-import { isPresent, type Known } from "../accountStates";
-import { spendable } from "./source";
+import { isPresent, type Known, spendable } from "../accountStates";
 
 export type PublicFunds = Readonly<Record<number, Known>>;
 

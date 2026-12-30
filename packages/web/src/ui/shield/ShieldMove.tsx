@@ -2,16 +2,16 @@ import { useState } from "react";
 import { WALLET_NAME } from "../../chain/account";
 import { assetById, assets, nativeAsset } from "../../config";
 import { amountLabel, shorten } from "../../disclosure";
-import { type Known, isPresent } from "../accountStates";
+import { type Known, isPresent, spendable } from "../accountStates";
 import { Problem } from "../common";
 import { AmountCard, amountProblem, unitsOf } from "../flow/AmountCard";
 import { Flow, FlowBar } from "../flow/Flow";
-import { AccountPicker } from "../Forms";
+import { AccountPicker } from "../AccountPicker";
 import type { PageProps } from "../pages/page";
 import { goTo } from "../route";
 import { AssetBar, AssetStep } from "./AssetStep";
 import { type PublicFunds, heldOf, movableOf } from "./publicFunds";
-import { type ShieldSource, TILES, shieldIntent, spendable } from "./source";
+import { type ShieldSource, TILES, shieldIntent } from "./source";
 import { Side } from "./steps";
 
 type ShieldMoveProps = Pick<PageProps, "snapshot" | "publicAccount" | "onPublicAccount" | "onReview"> & {
@@ -60,7 +60,7 @@ export function ShieldMove({ source, funds, state, snapshot, publicAccount, onPu
   const picker = isPublic && (
     <AccountPicker
       account={publicAccount}
-      change={({ account }) => {
+      onAccount={(account) => {
         setProblem(undefined);
         onPublicAccount(account);
       }}

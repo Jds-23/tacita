@@ -5,7 +5,7 @@ import { disclose } from "../../disclosure";
 import type { Intent } from "../../operation";
 import type { Session } from "../../session";
 import type { DisposableAccount, Snapshot } from "../../wallet/protocol";
-import { type Holding, type Known, balanceText, isPresent, useAccountStates, useHolding } from "../accountStates";
+import { type Holding, type Known, balanceText, isPresent, spendable, useAccountStates, useHolding } from "../accountStates";
 import { CopyButton, ExplorerLink, Problem } from "../common";
 import { Envelope } from "../Envelope";
 import { AssetMark } from "../flow/Choices";
@@ -15,7 +15,7 @@ import { availableOf } from "../pages/page";
 import { hrefOf } from "../route";
 import { SecretDialog } from "../SecretDialog";
 import { Activity } from "./Activity";
-import { type Mode, problemOf, spendable, toIntent } from "./funding";
+import { type Mode, problemOf, toIntent } from "./funding";
 import { accountName, statusText } from "./names";
 
 function holdingText(holding: Holding, asset: number): string {
@@ -49,7 +49,7 @@ function Strip({ state }: { state: Known }) {
       </div>
       <div>
         <span className="field-label">Can be shielded back</span>
-        <strong>{cell(isPresent(state) ? spendable(state) : undefined)}</strong>
+        <strong>{cell(spendable(state))}</strong>
       </div>
       <div>
         <span className="field-label">Kept as reserve by Stellar</span>
@@ -113,7 +113,7 @@ export function AccountDetail({ account, session, snapshot, onReview }: AccountD
                   label={mode === "fund" ? "You move to this account" : "You shield from this account"}
                   asset={nativeAsset.id}
                   amount={amount}
-                  available={mode === "fund" ? sealed : isPresent(state) ? spendable(state) : undefined}
+                  available={mode === "fund" ? sealed : spendable(state)}
                   balanceLabel={mode === "fund" ? "sealed" : "can go back"}
                   onAmount={(next) => {
                     setProblem(undefined);
