@@ -7,6 +7,7 @@ import { Problem } from "../common";
 import { Flow, FlowBar, Summary } from "../flow/Flow";
 import { goTo, hrefOf } from "../route";
 import { FIRST_FUNDING } from "./funding";
+import { detailOf } from "./names";
 
 const STEPS = ["Create the account", "Fund it from your sealed balance", "Use it, then shield back"];
 
@@ -24,7 +25,7 @@ export function CreateAccount({ session }: { session: Session }) {
       const next = await session.worker.call("addAccount");
       session.adopt(next);
       const added = next.accounts.at(-1);
-      if (added) goTo("accounts", added.address);
+      if (added) goTo("accounts", detailOf(added));
     } catch (error) {
       isBusy.current = false;
       setIsCreating(false);

@@ -11,3 +11,5 @@ export function statusText(state: Known): string {
   if (state === "failed") return "Not read";
   return isPresent(state) ? "Active" : "Not funded";
 }
+
+export const detailOf = ({ index }: DisposableAccount): string => String(index + 1);

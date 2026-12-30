@@ -8,7 +8,7 @@ import { Problem } from "../common";
 import { LinkIcon } from "../icons";
 import { availableOf } from "../pages/page";
 import { hrefOf } from "../route";
-import { ADDRESS_LENGTH, NEW_DETAIL, accountName, statusText } from "./names";
+import { ADDRESS_LENGTH, NEW_DETAIL, accountName, detailOf, statusText } from "./names";
 
 const CONNECT_PAGE = "./connect.html";
 const IS_EXACT = false;
@@ -64,7 +64,7 @@ function Cards({ accounts, states, label, children }: CardsProps) {
     <ul className="account-cards" aria-label={label}>
       {accounts.map((account) => (
         <li key={account.address}>
-          <a className="account-card" data-account={account.address} href={hrefOf("accounts", account.address)}>
+          <a className="account-card" data-account={account.address} href={hrefOf("accounts", detailOf(account))}>
             <span className="account-card-head">
               <strong>{accountName(account)}</strong>
               <span className="pill">{statusText(states[account.address])}</span>
@@ -93,7 +93,7 @@ export function AccountList({ snapshot, isCurrent, isUnknownDetail }: AccountLis
   const empty = newest.filter(({ address }) => isWithoutBalance(states[address]));
   return (
     <div className="accounts-page">
-      {isUnknownDetail && <Problem>No account with this address is in this wallet. Here are your accounts.</Problem>}
+      {isUnknownDetail && <Problem>No account with this number is in this wallet. Here are your accounts.</Problem>}
       <Totals accounts={accounts} states={states} snapshot={snapshot} isCurrent={isCurrent} />
       <p>
         A normal Stellar account with no link to you on chain. Fund it from your sealed balance, use it anywhere on Stellar, then shield what is left. <strong>The account itself is public.</strong>
