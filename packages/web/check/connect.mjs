@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
-import { Account, Address, Asset, Contract, FeeBumpTransaction, Keypair, Operation, TransactionBuilder, authorizeEntry, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import { Account, Address, Asset, Contract, FeeBumpTransaction, Keypair, Memo, Operation, TransactionBuilder, authorizeEntry, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import * as flows from "./flows.mjs";
 
 const INVALID = -3;
@@ -10,7 +10,11 @@ const FEE = "10000";
 const VALID_LEDGERS = 1_000_000;
 const OTHER_NETWORK = "Public Global Stellar Network ; September 2015";
 const POPUP = { width: 420, height: 680 };
+const TALL = { width: 420, height: 1600 };
 const GUARD_MARGIN = 100;
+const PAST_GUARD = 1_000;
+const MANY_STEPS = 9;
+const SEQUENCE = "7";
 const EARLY_CLICKS = 5;
 const EARLY_CLICK_PAUSE = 250;
 
@@ -51,10 +55,10 @@ const ask = (app, method, ...parameters) =>
     [method, parameters],
   );
 
-function paymentFrom(source, network, operations) {
-  const builder = new TransactionBuilder(new Account(source, "7"), { fee: FEE, networkPassphrase: network });
+function paymentFrom(source, network, operations, memo = Memo.none()) {
+  const builder = new TransactionBuilder(new Account(source, SEQUENCE), { fee: FEE, networkPassphrase: network });
   for (const operation of operations) builder.addOperation(operation);
-  return builder.setTimeout(0).build();
+  return builder.addMemo(memo).setTimeout(0).build();
 }
 
 function unsignedEntry(contract, from, to) {
@@ -70,11 +74,77 @@ function unsignedEntry(contract, from, to) {
   );
 }
 
+const action = (popup) => popup.locator(".connect-decision .primary");
+
 async function approve(popup, name = "Approve") {
+  await action(popup).waitFor();
+  await popup.keyboard.press("End");
   const button = popup.getByRole("button", { name, exact: true });
   await button.waitFor();
   await popup.waitForTimeout(GUARD_MARGIN);
   await button.click();
+}
+
+async function checkReading({ app, popup, account, network, deployment }) {
+  const { code, issuer } = deployment.assets.find((listed) => listed.issuer);
+  const hop = new Asset(code, issuer);
+  const operations = Array.from({ length: MANY_STEPS - 1 }, () => Operation.payment({ destination: Keypair.random().publicKey(), asset: Asset.native(), amount: "1" }));
+  operations.push(Operation.pathPaymentStrictSend({ sendAsset: Asset.native(), sendAmount: "1", destination: account, destAsset: Asset.native(), destMin: "0.5", path: [hop] }));
+  const long = paymentFrom(account, network, operations, Memo.text("order 77"));
+
+  const byKeyboard = ask(app, "signTransaction", long.toXDR());
+  await popup.getByRole("heading", { name: "Sign a transaction" }).waitFor();
+  await popup.locator(".connect-steps").waitFor();
+  await popup.waitForTimeout(PAST_GUARD);
+  assert.equal(await action(popup).textContent(), "Scroll to the end");
+  assert.ok(await action(popup).isDisabled(), "a long request must be read to its end");
+  const memo = await popup.getByText('"order 77"').boundingBox();
+  const steps = await popup.locator(".connect-steps").boundingBox();
+  assert.ok(memo.y + memo.height <= steps.y, "the memo must be above the steps");
+  await popup.getByText("Sequence number", { exact: true }).waitFor();
+  assert.ok(await popup.locator(`[data-step="${MANY_STEPS}"]`).getByText("Converted through").isVisible());
+  await popup.mouse.move(200, 200);
+  await popup.mouse.wheel(0, 200);
+  await popup.waitForTimeout(PAST_GUARD);
+  assert.ok(await action(popup).isDisabled(), "a part of the request is not all of it");
+  await popup.keyboard.press("End");
+  await popup.waitForFunction(() => document.querySelector(".connect-decision .primary").textContent === "Approve");
+  assert.ok(await action(popup).isDisabled(), "the pause starts again at the end");
+  await approve(popup);
+  assert.ok((await byKeyboard).value);
+
+  const bySkipping = ask(app, "signTransaction", long.toXDR());
+  const skip = popup.getByRole("button", { name: "Go to the end of the request" });
+  await skip.focus();
+  await skip.press("Enter");
+  await popup.getByRole("button", { name: "Approve", exact: true }).waitFor();
+  assert.equal(await popup.evaluate(() => document.activeElement.textContent), "End of the request");
+  await popup.getByRole("button", { name: "Decline" }).click();
+  assert.equal((await bySkipping).code, DECLINED);
+
+  await popup.setViewportSize(TALL);
+  const short = ask(app, "signTransaction", paymentFrom(account, network, [operations[0]]).toXDR());
+  await popup.getByRole("button", { name: "Approve", exact: true }).waitFor();
+  await popup.waitForTimeout(PAST_GUARD);
+  assert.ok(await action(popup).isEnabled(), "a request that fits needs no scrolling");
+  await popup.getByRole("button", { name: "Decline" }).click();
+  assert.equal((await short).code, DECLINED);
+}
+
+async function checkDirectVisit({ context, url, walletUrl, watchErrors, checkAccessibility }) {
+  const page = await context.newPage();
+  watchErrors(page);
+  await page.goto(walletUrl);
+  await page.getByRole("heading", { name: "Apps open this window" }).waitFor();
+  assert.equal(await page.getByRole("textbox").count(), 0);
+  await checkAccessibility(page, "connect page without an app");
+  const [own, main] = await Promise.all([walletUrl, url].map(async (address) => (await (await fetch(address)).text()).replaceAll("&#39;", "'")));
+  assert.match(own, /worker-src 'self';/);
+  assert.doesNotMatch(own, /walletconnect/i);
+  assert.match(main, /connect-src[^;]*wss:\/\/relay\.walletconnect\.org/);
+  await page.getByRole("link", { name: "Open the Connect page" }).click();
+  await page.waitForURL(`${url}#connect`);
+  await page.close();
 }
 
 export async function checkConnect({ context, wallet, url, directory, deployment, checkAccessibility, watchErrors, capture, report }) {
@@ -118,10 +188,10 @@ export async function checkConnect({ context, wallet, url, directory, deployment
   ]);
   const signing = ask(app, "signTransaction", payment.toXDR());
   await popup.getByRole("heading", { name: "Sign a transaction" }).waitFor();
-  assert.equal(await popup.getByRole("button", { name: "Approve" }).isDisabled(), true);
+  assert.equal(await action(popup).isDisabled(), true);
   assert.equal(await popup.locator("[data-step]").count(), 2);
   assert.match(await popup.locator('[data-step="1"]').innerText(), new RegExp(`12\\.5 XLM[\\s\\S]*${stranger.publicKey()}`));
-  await popup.getByText("Read the warning in step 2").waitFor();
+  await popup.getByText("Read the warning for step 2").waitFor();
   await checkAccessibility(popup, "connect transaction");
   await capture(popup, "connect-transaction");
   await approve(popup);
@@ -150,6 +220,8 @@ export async function checkConnect({ context, wallet, url, directory, deployment
       async (preimage) => {
         const answer = ask(app, "signAuthEntry", preimage.toXdr("base64"));
         await popup.getByRole("heading", { name: "Sign an authorization" }).waitFor();
+        assert.match(await popup.locator('[data-step="1"]').innerText(), new RegExp(`Send 2 XLM to ${stranger.publicKey()}`));
+        await popup.getByText("Details of step 1").click();
         assert.match(await popup.locator('[data-step="1"]').innerText(), /transfer[\s\S]*2 XLM/);
         await capture(popup, "connect-authorization");
         await approve(popup);
@@ -162,6 +234,9 @@ export async function checkConnect({ context, wallet, url, directory, deployment
   }
   report("contract authorizations of both kinds are signed, and the Stellar SDK accepts the signatures");
 
+  await checkReading({ app, popup, account: first, network, deployment });
+  report("a long request needs reading to its end by keyboard or button, and a short one does not");
+
   const declining = ask(app, "signTransaction", payment.toXDR());
   await popup.getByRole("heading", { name: "Sign a transaction" }).waitFor();
   for (let click = 0; click < EARLY_CLICKS; click += 1) {
@@ -169,7 +244,9 @@ export async function checkConnect({ context, wallet, url, directory, deployment
     await popup.waitForTimeout(EARLY_CLICK_PAUSE);
   }
   assert.ok(await popup.getByRole("button", { name: "Approve" }).isDisabled(), "steady clicking must not reach the approval");
+  assert.equal(await action(popup).textContent(), "Approve", "only the pause may hold this request back");
   await popup.getByRole("button", { name: "Decline" }).click();
+  await popup.setViewportSize(POPUP);
   const declined = await declining;
   assert.equal(declined.code, DECLINED);
 
@@ -236,5 +313,8 @@ export async function checkConnect({ context, wallet, url, directory, deployment
   await popup.close();
   assert.equal((await waiting).code, DECLINED);
   report("new accounts appear, the window locks, and closing it counts as declining");
+
+  await checkDirectVisit({ context, url, walletUrl, watchErrors, checkAccessibility });
+  report("connect.html opened directly only points to the Connect page, and its policy has no WalletConnect");
   server.close();
 }
