@@ -39,7 +39,7 @@ const PRICE_TOLERANCE = 0.01;
 const PRICE_REFERENCE_DIVISOR = 10n;
 const PRICE_FUNCTION = "router_get_amounts_out";
 const ADDRESS_IN_URL = /[GC][A-Z2-7]{55}/;
-const PAGE_HEADINGS = ["Overview", "Send", "Receive", "Shield", "Unshield", "Swap", "Accounts", "Activity", "Settings"];
+const PAGE_HEADINGS = ["Overview", "Send", "Receive", "Shield", "Unshield", "Swap", "Connect", "Accounts", "Activity", "Settings"];
 
 const deployment = JSON.parse(readFileSync(join(PACKAGE, "../../deployments/testnet.json"), "utf8"));
 const processes = [];
@@ -195,7 +195,7 @@ async function checkProduction(browser, { extension }) {
   const bobSeed = await flows.createWallet(bob);
   assert.notEqual(bobSeed, seed);
   await flows.publicSource(bob);
-  await flows.connectButton(bob).click();
+  await flows.varialButton(bob).click();
   await bob.getByText("was not found in this browser").waitFor();
   report("a missing browser wallet is explained");
   await flows.pick(bob, "Receive");
@@ -286,6 +286,9 @@ async function checkAccounts(browser) {
   const account = await flows.newAccount(page);
   assert.match(account, /^G[A-Z2-7]{55}$/);
   await flows.accountHolds(page, account, "Not funded yet");
+  const strip = page.locator(".account-strip");
+  assert.equal(await strip.getByText("Not funded yet", { exact: true }).count(), 1);
+  assert.equal(await strip.getByText("None", { exact: true }).count(), 2);
   assert.ok(await page.getByRole("button", { name: "Shield back", exact: true }).isDisabled());
   await flows.moveAccount(page, account, "Fund", "2");
   await flows.reviewButton(page).click();
@@ -441,11 +444,10 @@ async function checkNoAddressInUrl(page, account) {
   await page.getByRole("button", { name: /^Account 1\b/ }).click();
   await page.locator("[data-amount]").waitFor();
   await flows.publicSource(page);
-  await flows.connectButton(page).click();
-  await page.locator(".account-row").waitFor();
-  await flows.pick(page, "Receive");
-  await page.getByRole("button", { name: "Public", exact: true }).click();
-  await page.locator(".receive-address").waitFor();
+  await flows.publicAddress(page);
+  await flows.publicSource(page);
+  await flows.useVarial(page);
+  await flows.publicAddress(page);
   await flows.payOut(page, { value: "1", payee: deployment.admin });
   await flows.overview(page);
   await page.locator(".accounts-card").getByRole("link", { name: "Account 1", exact: true }).click();
@@ -478,6 +480,107 @@ async function checkPages(browser, { extension }) {
   await checkSendRefusals(page, readFileSync(await own.path(), "utf8"), otherAddress);
   const account = await checkPageKept(page);
   await checkNoAddressInUrl(page, account);
+  server.close();
+}
+
+const COUNT_VARIAL_REQUESTS = () => {
+  globalThis.varialRequests = 0;
+  window.addEventListener("message", ({ data }) => {
+    if (data?.source === "FREIGHTER_EXTERNAL_MSG_REQUEST") globalThis.varialRequests += 1;
+  });
+};
+
+const DECLINE_SIGNATURES = () => {
+  window.addEventListener("message", (event) => {
+    const { data } = event;
+    if (data?.source !== "FREIGHTER_EXTERNAL_MSG_REQUEST" || data.type !== "SUBMIT_TRANSACTION") return;
+    event.stopImmediatePropagation();
+    window.postMessage({ source: "FREIGHTER_EXTERNAL_MSG_RESPONSE", messagedId: data.messageId, apiError: { code: -4, message: "declined" } }, window.location.origin);
+  });
+};
+
+const sentTransactions = (calls) =>
+  calls.filter(({ body }) => body.method === "sendTransaction").map(({ body }) => TransactionBuilder.fromXDR(body.params.transaction, deployment.network_passphrase));
+
+async function assertNotDisposable(page, address, listed) {
+  const cards = await flows.accounts(page);
+  assert.equal(await cards.count(), listed);
+  assert.equal(await cards.and(page.locator(`[data-account="${address}"]`)).count(), 0, "the public account is listed as a disposable account");
+}
+
+async function checkKeyExport(page, address) {
+  await flows.pick(page, "Settings");
+  await page.getByRole("button", { name: "Export key", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  assert.ok(await dialog.getByRole("button", { name: "Show key" }).isDisabled());
+  await dialog.getByLabel("Passphrase").fill("wrong");
+  await dialog.getByRole("button", { name: "Show key" }).click();
+  await dialog.getByText("This passphrase does not open the wallet.").waitFor();
+  assert.equal(await dialog.locator(".seed-text").count(), 0);
+  await dialog.getByLabel("Passphrase").fill(flows.PASSPHRASE);
+  await dialog.getByRole("button", { name: "Show key" }).click();
+  assert.equal(Keypair.fromSecret(await dialog.locator(".seed-text").textContent()).publicKey(), address);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  report("the key of the public account needs the passphrase, and a wrong one is refused");
+}
+
+async function checkPublicAccount(browser, { extension }) {
+  const fixture = await startFixture();
+  const server = await serveDistribution();
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  const stellar = fixture.servers();
+  const page = await productionPage(browser, url, { fixture, stellar, extension: `(${COUNT_VARIAL_REQUESTS})();${extension}` });
+  const seed = await flows.createWallet(page);
+  await flows.useFaucet(page);
+  const address = await flows.publicAddress(page);
+  assert.match(address, /^G[A-Z2-7]{55}$/);
+  await assertNotDisposable(page, address, 0);
+
+  await flows.pick(page, "Unshield");
+  await flows.chooseAsset(page, "XLM");
+  await page.getByRole("button", { name: /^To my public account/ }).click();
+  assert.equal(await page.getByLabel("To Stellar account").inputValue(), address);
+  await flows.amount(page, "20");
+  const withdrawal = await flows.review(page);
+  assert.match(await withdrawal.innerText(), /Your public account[\s\S]*This account is public\. Everything done with it can be linked together\./);
+  await flows.finish(withdrawal, "Prove and withdraw", /^Withdrawn/);
+  assert.equal(await flows.balance(page, "XLM"), 80);
+  report("the sealed balance unshields to the account in this wallet, and the review says it is public");
+
+  await flows.publicSource(page);
+  await flows.useBuiltIn(page);
+  await flows.chooseAsset(page, "XLM");
+  await flows.amount(page, "5");
+  await flows.finish(await flows.review(page), "Sign and shield", /^Deposited 5 XLM/);
+  assert.equal(await flows.balance(page, "XLM"), 85);
+  assert.deepEqual(sentTransactions(stellar.calls).map(({ source }) => source), [address]);
+  assert.equal(await page.evaluate(() => globalThis.varialRequests), 0, "Varial was asked about a deposit from this wallet");
+  await flows.publicSource(page);
+  await flows.useVarial(page);
+  assert.ok((await page.evaluate(() => globalThis.varialRequests)) > 0, "requests to Varial are not counted");
+  report("the account in this wallet shields without a single request to Varial");
+
+  const account = await flows.newAccount(page);
+  assert.notEqual(account, address);
+  await assertNotDisposable(page, address, 1);
+  await checkKeyExport(page, address);
+
+  const restored = await productionPage(browser, url, { fixture });
+  await flows.restoreWallet(restored, seed);
+  assert.equal(await flows.publicAddress(restored), address);
+  const cards = await flows.accounts(restored);
+  assert.equal(await cards.and(restored.locator(`[data-account="${address}"]`)).count(), 0);
+  report("the seed alone brings the same public address back, and it is never listed as a disposable account");
+
+  const declining = fixture.servers();
+  const refused = await productionPage(browser, url, { fixture, stellar: declining, extension: `(${DECLINE_SIGNATURES})();${extension}` });
+  await flows.createWallet(refused);
+  await flows.fillDeposit(refused, "10");
+  const dialog = await flows.review(refused);
+  await dialog.getByRole("button", { name: /^Sign in/ }).click();
+  await dialog.getByText("The request was declined in Varial, or its window was closed. Nothing was sent.").waitFor();
+  assert.equal(sentTransactions(declining.calls).length, 0);
+  report("a signature refused in Varial sends nothing");
   server.close();
 }
 
@@ -623,7 +726,7 @@ async function checkFaucet(browser) {
   await flows.createWallet(alone);
   await alone.getByText("The faucet is not running or cannot be reached.").waitFor();
   await flows.publicSource(alone);
-  await flows.connectButton(alone).waitFor();
+  await flows.varialButton(alone).waitFor();
   server.close();
   await build(DIST_WITHOUT_FAUCET, { WEB_FAUCET_URL: "" });
   assert.doesNotMatch(readFileSync(join(DIST_WITHOUT_FAUCET, "index.html"), "utf8"), /8703/);
@@ -634,7 +737,7 @@ async function checkFaucet(browser) {
   await flows.pick(without, "Shield");
   assert.equal(await without.locator(".faucet").count(), 0);
   await flows.publicSource(without);
-  await flows.connectButton(without).waitFor();
+  await flows.varialButton(without).waitFor();
   assert.equal(await without.locator(".faucet").count(), 0);
   hidden.close();
   report("a faucet that is not running is explained, and a build without a faucet has no button");
@@ -693,8 +796,11 @@ async function inspectMoves(page) {
   await flows.pick(page, "Shield");
   await inspect(page, "shield-source");
   await flows.publicSource(page);
-  await page.locator(".account-row").waitFor();
+  await flows.useVarial(page);
   await inspect(page, "shield-asset");
+  await flows.useBuiltIn(page);
+  await inspect(page, "shield-asset-built-in");
+  await flows.useVarial(page);
   await flows.chooseAsset(page, "XLM");
   await inspect(page, "shield-details");
   await flows.pick(page, "Unshield");
@@ -706,6 +812,9 @@ async function inspectMoves(page) {
   await page.getByRole("button", { name: "Public", exact: true }).click();
   await page.locator(".receive-address").waitFor();
   await inspect(page, "receive-public");
+  await page.getByRole("button", { name: "Use the account in this wallet", exact: true }).click();
+  await page.getByText(/^In this wallet\./).waitFor();
+  await inspect(page, "receive-public-built-in");
 }
 
 async function inspectAccounts(page) {
@@ -792,6 +901,11 @@ async function checkFixtureMode(browser) {
   await inspect(page, "record");
   await flows.pick(page, "Settings");
   await inspect(page, "settings");
+  await page.getByRole("button", { name: "Export key", exact: true }).click();
+  await inspect(page, "public-key-dialog");
+  await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+  await flows.pick(page, "Connect");
+  await inspect(page, "connect");
   await inspectMenu(page);
   await context.close();
   report("fixture mode is labelled in the interface, and every page passes the axe and width checks, light and dark");
@@ -804,6 +918,7 @@ const GROUPS = {
   relayed: checkRelayedConnections,
   production: checkProduction,
   accounts: checkAccounts,
+  public: checkPublicAccount,
   pages: checkPages,
   faucet: checkFaucet,
   fixture: checkFixtureMode,

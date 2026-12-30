@@ -113,12 +113,23 @@ export async function publicSource(page) {
   await page.locator(".account").waitFor();
 }
 
-export const connectButton = (page) => page.locator(".account").getByRole("button", { name: /^Connect / });
+export const varialButton = (page) => page.locator(".account").getByRole("button", { name: "Use a Varial account", exact: true });
+const builtInButton = (page) => page.locator(".account").getByRole("button", { name: "Use the account in this wallet", exact: true });
+const sourceNamed = (page, name) => page.locator(".account-row").getByText(name, { exact: true }).waitFor();
+
+export async function useVarial(page) {
+  if (await varialButton(page).isVisible()) await varialButton(page).click();
+  await sourceNamed(page, "From Varial");
+}
+
+export async function useBuiltIn(page) {
+  if (await builtInButton(page).isVisible()) await builtInButton(page).click();
+  await sourceNamed(page, "In this wallet");
+}
 
 export async function fillDeposit(page, value) {
   await publicSource(page);
-  if (await connectButton(page).isVisible()) await connectButton(page).click();
-  await page.locator(".account-row").waitFor();
+  await useVarial(page);
   await chooseAsset(page, "XLM");
   await amount(page, value);
 }
@@ -183,4 +194,10 @@ export async function moveAccount(page, address, action, value) {
 export async function accountHolds(page, address, text) {
   await openAccount(page, address);
   await page.locator(".account-strip .account-balance", { hasText: text }).waitFor({ timeout: SETTLE_TIMEOUT });
+}
+
+export async function publicAddress(page) {
+  await pick(page, "Receive");
+  await page.getByRole("button", { name: "Public", exact: true }).click();
+  return (await page.locator(".receive-address").textContent()).trim();
 }
