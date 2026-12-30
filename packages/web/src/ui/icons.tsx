@@ -154,3 +154,15 @@ export const ChevronIcon = () => (
     <path d="M7.5 4l6 6-6 6" />
   </Icon>
 );
+
+export const EyeOffIcon = () => (
+  <Icon>
+    <path d="M1.8 10S4.8 4.6 10 4.6 18.2 10 18.2 10 15.2 15.4 10 15.4 1.8 10 1.8 10ZM3.5 16.5l13-13" />
+  </Icon>
+);
+
+export const RefreshIcon = () => (
+  <Icon>
+    <path d="M16.5 10a6.5 6.5 0 1 1-2-4.7M15 2.5v3.2h-3.2" />
+  </Icon>
+);
