@@ -25,6 +25,7 @@ const LABEL_BLINDING: &[u8] = b"blinding";
 const LABEL_ENCRYPTION: &[u8] = b"encryption";
 const LABEL_DEPOSIT: &[u8] = b"deposit";
 const LABEL_ACCOUNT: &[u8] = b"account";
+const LABEL_PUBLIC_ACCOUNT: &[u8] = b"public account";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyError {
@@ -138,6 +139,20 @@ impl AccountRoot {
         derivation
             .map(|derivation| expand_bytes(&derivation, &[&index.to_be_bytes()]))
             .unwrap_or_else(|_| unreachable!())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublicAccount(SecretBytes);
+
+impl PublicAccount {
+    pub fn derive(seed: &Seed, network: &Hash) -> Self {
+        let derivation = Hkdf::<Sha256>::new(Some(network), seed.expose());
+        Self(expand_bytes(&derivation, &[LABEL_PUBLIC_ACCOUNT]))
+    }
+
+    pub fn secret(&self) -> &SecretBytes {
+        &self.0
     }
 }
 

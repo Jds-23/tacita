@@ -9,7 +9,7 @@ use api::pool::SpendCall;
 use client::address::{Address, AddressError};
 use client::context::StellarAddress;
 use client::history::memo_from_text;
-use client::keys::{AccountRoot, Keys, SEED_BYTES, Seed, SpendKey, ViewingKey};
+use client::keys::{AccountRoot, Keys, PublicAccount, SEED_BYTES, Seed, SpendKey, ViewingKey};
 use client::pending::{Intent, MAXIMUM_EXPIRY_LEDGERS, Pending, PendingSpend};
 use client::request::RequestError;
 use client::select::Selection;
@@ -107,6 +107,7 @@ pub fn maximum_expiry_ledgers() -> u32 {
 #[wasm_bindgen]
 pub struct Accounts {
     root: AccountRoot,
+    public: PublicAccount,
 }
 
 #[wasm_bindgen]
@@ -120,11 +121,17 @@ impl Accounts {
         let seed = Seed::from_text(&Zeroizing::new(seed))?;
         Ok(Self {
             root: AccountRoot::derive(&seed, &context.network),
+            public: PublicAccount::derive(&seed, &context.network),
         })
     }
 
     pub fn secret(&self, index: u32) -> Vec<u8> {
         self.root.secret(index).expose().to_vec()
+    }
+
+    #[wasm_bindgen(js_name = publicSecret)]
+    pub fn public_secret(&self) -> Vec<u8> {
+        self.public.secret().expose().to_vec()
     }
 }
 
