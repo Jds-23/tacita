@@ -1,0 +1,36 @@
+.send-recipient {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.send-kind {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.send-visibility {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.send-public {
+  display: grid;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  background: var(--window);
+  color: var(--window-ink);
+  font-size: 0.9375rem;
+}
+
+.send-public ul {
+  padding-left: 1.2em;
+  list-style: disc;
+}
+
+.send-memo .secondary {
+  justify-self: start;
+}
