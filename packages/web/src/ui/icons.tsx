@@ -59,3 +59,86 @@ export const LinkIcon = () => (
     <path d="M8 4H4v12h12v-4M11.5 3.5h5v5M16.5 3.5 9 11" />
   </Icon>
 );
+
+export const OverviewIcon = () => (
+  <Icon>
+    <path d="M3 3h6v6H3zM11 3h6v6h-6zM3 11h6v6H3zM11 11h6v6h-6z" />
+  </Icon>
+);
+
+export const SendIcon = () => (
+  <Icon>
+    <path d="M5 15 15 5M7 5h8v8" />
+  </Icon>
+);
+
+export const ReceiveIcon = () => (
+  <Icon>
+    <path d="M15 5 5 15M5 7v8h8" />
+  </Icon>
+);
+
+export const ShieldIcon = () => (
+  <Icon>
+    <path d="M10 2.5 16.5 5v4.5c0 4-2.7 6.7-6.5 8-3.8-1.3-6.5-4-6.5-8V5z" />
+    <path d="M10 6.5v6M7.5 10l2.5 2.5 2.5-2.5" />
+  </Icon>
+);
+
+export const UnshieldIcon = () => (
+  <Icon>
+    <path d="M10 2.5 16.5 5v4.5c0 4-2.7 6.7-6.5 8-3.8-1.3-6.5-4-6.5-8V5z" />
+    <path d="M10 13V7M7.5 9.5 10 7l2.5 2.5" />
+  </Icon>
+);
+
+export const SwapIcon = () => (
+  <Icon>
+    <path d="M3 7h13M12.8 3.8 16 7l-3.2 3.2M17 13.5H4M7.2 10.3 4 13.5l3.2 3.2" />
+  </Icon>
+);
+
+export const ConnectIcon = () => (
+  <Icon>
+    <path d="M7 2.5v4M13 2.5v4M5 6.5h10V10a5 5 0 0 1-10 0zM10 15v3" />
+  </Icon>
+);
+
+export const AccountsIcon = () => (
+  <Icon>
+    <circle cx="10" cy="6.8" r="3.3" />
+    <path d="M3.5 17c.6-3.4 3.1-5 6.5-5s5.9 1.6 6.5 5" />
+  </Icon>
+);
+
+export const ActivityIcon = () => (
+  <Icon>
+    <path d="M2.5 10.5h3.4L8.2 4.5l3.8 11 2.2-5h3.3" />
+  </Icon>
+);
+
+export const SettingsIcon = () => (
+  <Icon>
+    <path d="M3 6h7M14 6h3M3 14h3M10 14h7" />
+    <circle cx="12" cy="6" r="2" />
+    <circle cx="8" cy="14" r="2" />
+  </Icon>
+);
+
+export const LockIcon = () => (
+  <Icon>
+    <path d="M4.5 9h11v8h-11zM7 9V6a3 3 0 0 1 6 0v3" />
+  </Icon>
+);
+
+export const SidebarIcon = () => (
+  <Icon>
+    <path d="M2.5 4h15v12h-15zM7.5 4v12" />
+  </Icon>
+);
+
+export const MenuIcon = () => (
+  <Icon>
+    <path d="M3 5.5h14M3 10h14M3 14.5h14" />
+  </Icon>
+);

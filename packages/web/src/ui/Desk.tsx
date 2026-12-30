@@ -1,30 +1,32 @@
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { formatUnits } from "../amount";
 import { assets, hasFaucet } from "../config";
-import { disclose, shorten } from "../disclosure";
+import { disclose } from "../disclosure";
 import type { Intent } from "../operation";
 import type { Session } from "../session";
 import type { Snapshot } from "../wallet/protocol";
-import { CopyButton, Problem, saveFile } from "./common";
 import { Accounts } from "./Accounts";
+import { CopyButton, Problem, saveFile } from "./common";
 import { type Draft, type FormKind, draftProblem, emptyDraft, toIntent } from "./draft";
 import { Envelope } from "./Envelope";
 import { Faucet } from "./Faucet";
 import { DepositForm, type FormProps, SendForm, SwapForm, WithdrawForm } from "./Forms";
-import { Record } from "./Record";
+import { Record as Activity } from "./Record";
 import { Review } from "./Review";
+import type { Page } from "./route";
+import { Settings } from "./Settings";
 import { Tint } from "./Tint";
 
 const BALANCE_DECIMALS = 4;
-const ID_LENGTH = 8;
 
-const FORMS: Record<FormKind, { readonly label: string; readonly Form: (props: FormProps) => ReactNode }> = {
-  swap: { label: "Swap", Form: SwapForm },
-  transfer: { label: "Send", Form: SendForm },
-  deposit: { label: "Deposit", Form: DepositForm },
-  withdraw: { label: "Withdraw", Form: WithdrawForm },
+const FORMS: Record<FormKind, (props: FormProps) => ReactNode> = {
+  swap: SwapForm,
+  transfer: SendForm,
+  deposit: DepositForm,
+  withdraw: WithdrawForm,
 };
-const KINDS = Object.keys(FORMS) as FormKind[];
+
+const FORM_PAGES: Partial<Record<Page, FormKind>> = { send: "transfer", shield: "deposit", unshield: "withdraw", swap: "swap" };
 
 function Balances({ snapshot, isCurrent }: { snapshot: Snapshot; isCurrent: boolean }) {
   return (
@@ -41,94 +43,113 @@ function Balances({ snapshot, isCurrent }: { snapshot: Snapshot; isCurrent: bool
           </div>
         );
       })}
-      <div className="own-address">
+    </section>
+  );
+}
+
+function OwnAddress({ snapshot }: { snapshot: Snapshot }) {
+  return (
+    <section className="own-address sheet" aria-label="Your private address">
+      <div className="identity">
         <div className="swatch">
           <Tint seed={snapshot.addressId} />
         </div>
-        <div>
-          <span className="field-label">Your private address</span>
-          <code title={snapshot.addressId}>ID {shorten(snapshot.addressId, ID_LENGTH)}</code>
-          <div className="row">
-            <CopyButton text={snapshot.address}>Copy</CopyButton>
-            <button type="button" className="quiet" onClick={() => saveFile("private-address.txt", snapshot.address)}>
-              Save as file
-            </button>
-          </div>
-        </div>
+        <p>
+          Address ID <code>{snapshot.addressId}</code>
+          <span className="hint">The person who pays you sees the same ID. Compare it over another channel.</span>
+        </p>
+      </div>
+      <p>The address is long, so copy it or send it as a file.</p>
+      <div className="row">
+        <CopyButton text={snapshot.address}>Copy address</CopyButton>
+        <button type="button" className="quiet" onClick={() => saveFile("private-address.txt", snapshot.address)}>
+          Save as file
+        </button>
       </div>
     </section>
   );
 }
 
-export function Desk({ session, snapshot, isCurrent }: { session: Session; snapshot: Snapshot; isCurrent: boolean }) {
-  const [draft, setDraft] = useState<Draft>(() => emptyDraft(snapshot.balances.length > 0 ? "swap" : "deposit"));
-  const [isInAccounts, setIsInAccounts] = useState(false);
+interface DeskProps {
+  readonly session: Session;
+  readonly snapshot: Snapshot;
+  readonly page: Page;
+  readonly isCurrent: boolean;
+}
+
+export function Desk({ session, snapshot, page, isCurrent }: DeskProps) {
+  const [entered, setEntered] = useState<Draft>(() => emptyDraft("swap"));
   const [problem, setProblem] = useState<string>();
   const [reviewed, setReviewed] = useState<Intent>();
+  useEffect(() => setProblem(undefined), [page]);
   const change = (changes: Partial<Draft>): void => {
     setProblem(undefined);
-    setDraft((previous) => ({ ...previous, ...changes }));
-  };
-  const available = BigInt(snapshot.balances.find(({ asset }) => asset === draft.asset)?.available ?? "0");
-  const intent = toIntent(draft);
-  const isEmpty = snapshot.balances.every(({ available: free, pending }) => BigInt(free) + BigInt(pending) === 0n);
-  const hasFaucetFirst = hasFaucet && isEmpty;
-  const { Form } = FORMS[draft.kind];
-  const submit = (event: FormEvent): void => {
-    event.preventDefault();
-    const found = draftProblem(draft, available, snapshot.addressId);
-    setProblem(found);
-    if (!found) setReviewed(intent);
+    setEntered((previous) => ({ ...previous, ...changes }));
   };
   const finish = (isDone: boolean): void => {
     setReviewed(undefined);
-    if (isDone) change({ amount: "", memo: "", ...(reviewed?.kind === "faucet" ? { kind: "swap" } : {}) });
+    if (isDone) change({ amount: "", memo: "" });
   };
-  const tabs = (
-    <nav className="tabs" aria-label="Kind of transaction">
-      {KINDS.map((kind) => (
-        <button
-          key={kind}
-          type="button"
-          aria-current={!isInAccounts && draft.kind === kind ? "page" : undefined}
-          onClick={() => {
-            setIsInAccounts(false);
-            change({ kind });
-          }}
-        >
-          {FORMS[kind].label}
-        </button>
-      ))}
-      <button type="button" aria-current={isInAccounts ? "page" : undefined} onClick={() => setIsInAccounts(true)}>
-        Accounts
-      </button>
-    </nav>
-  );
+  const isEmpty = snapshot.balances.every(({ available, pending }) => BigInt(available) + BigInt(pending) === 0n);
+
+  const formPage = (kind: FormKind): ReactNode => {
+    const draft: Draft = { ...entered, kind };
+    const available = BigInt(snapshot.balances.find(({ asset }) => asset === draft.asset)?.available ?? "0");
+    const intent = toIntent(draft);
+    const Form = FORMS[kind];
+    const submit = (event: FormEvent): void => {
+      event.preventDefault();
+      const found = draftProblem(draft, available, snapshot.addressId);
+      setProblem(found);
+      if (!found) setReviewed(intent);
+    };
+    return (
+      <div className="work">
+        <section className="sheet" aria-label="New transaction">
+          {hasFaucet && kind === "deposit" && <Faucet request={snapshot.faucetRequest} onStart={setReviewed} />}
+          <form onSubmit={submit} className="stack" noValidate>
+            <Form key={kind} draft={draft} available={available} session={session} change={change} />
+            {problem && <Problem>{problem}</Problem>}
+            <button type="submit" className="primary">
+              Review
+            </button>
+          </form>
+        </section>
+        <Envelope disclosure={disclose(intent, snapshot.crowd[draft.asset] ?? 0)} seed={snapshot.addressId} />
+      </div>
+    );
+  };
+
+  const content = (): ReactNode => {
+    const kind = FORM_PAGES[page];
+    if (kind) return formPage(kind);
+    switch (page) {
+      case "receive":
+        return <OwnAddress snapshot={snapshot} />;
+      case "accounts":
+        return (
+          <div className="work">
+            <Accounts session={session} snapshot={snapshot} onReview={setReviewed} />
+          </div>
+        );
+      case "activity":
+        return <Activity snapshot={snapshot} />;
+      case "settings":
+        return <Settings session={session} />;
+      default:
+        return (
+          <>
+            {hasFaucet && isEmpty && <Faucet isFirst request={snapshot.faucetRequest} onStart={setReviewed} />}
+            <Balances snapshot={snapshot} isCurrent={isCurrent} />
+            <Activity snapshot={snapshot} />
+          </>
+        );
+    }
+  };
+
   return (
     <>
-      <Balances snapshot={snapshot} isCurrent={isCurrent} />
-      {hasFaucetFirst && <Faucet isFirst request={snapshot.faucetRequest} onStart={setReviewed} />}
-      <div className="work">
-        {isInAccounts ? (
-          <Accounts session={session} snapshot={snapshot} tabs={tabs} onReview={setReviewed} />
-        ) : (
-          <>
-            <section className="sheet" aria-label="New transaction">
-              {tabs}
-              {hasFaucet && !isEmpty && draft.kind === "deposit" && <Faucet request={snapshot.faucetRequest} onStart={setReviewed} />}
-              <form onSubmit={submit} className="stack" noValidate>
-                <Form key={draft.kind} draft={draft} available={available} session={session} change={change} />
-                {problem && <Problem>{problem}</Problem>}
-                <button type="submit" className={hasFaucetFirst ? "secondary" : "primary"}>
-                  Review
-                </button>
-              </form>
-            </section>
-            <Envelope disclosure={disclose(intent, snapshot.crowd[draft.asset] ?? 0)} seed={snapshot.addressId} />
-          </>
-        )}
-      </div>
-      <Record snapshot={snapshot} />
+      {content()}
       {reviewed && <Review session={session} snapshot={snapshot} intent={reviewed} onClose={finish} />}
     </>
   );

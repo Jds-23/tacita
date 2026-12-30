@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, useState } from "react";
 import { AmountError, describe, parseAmount, plainUnits } from "../amount";
 import { hasWalletConnect, nativeAsset } from "../config";
 import { disclose, shorten } from "../disclosure";
@@ -61,11 +61,10 @@ function problemOf({ mode, amount }: Choice, sealed: bigint, state: Known): stri
 interface AccountsProps {
   readonly session: Session;
   readonly snapshot: Snapshot;
-  readonly tabs: ReactNode;
   readonly onReview: (intent: Intent) => void;
 }
 
-export function Accounts({ session, snapshot, tabs, onReview }: AccountsProps) {
+export function Accounts({ session, snapshot, onReview }: AccountsProps) {
   const { accounts } = snapshot;
   const states = useAccountStates(accounts, snapshot.ledger);
   const [choice, setChoice] = useState<Choice>();
@@ -99,7 +98,6 @@ export function Accounts({ session, snapshot, tabs, onReview }: AccountsProps) {
   return (
     <>
       <section className="sheet stack" aria-label="Disposable accounts">
-        {tabs}
         <p>
           A normal Stellar account with no link to you on chain. Fund it from your sealed balance, use it anywhere on Stellar, then shield what is left. <strong>The account itself is public.</strong>
         </p>
