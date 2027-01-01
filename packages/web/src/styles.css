@@ -351,6 +351,36 @@ select {
   font-variant-numeric: tabular-nums;
 }
 
+.passphrase {
+  display: grid;
+  gap: 6px;
+}
+
+.passphrase-input {
+  position: relative;
+}
+
+.passphrase-input input {
+  padding-right: 52px;
+}
+
+.passphrase-input button {
+  position: absolute;
+  inset: 1px 1px 1px auto;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.passphrase-input button:hover {
+  color: var(--ink);
+}
+
 input.mono,
 textarea.mono {
   font-family: var(--mono);
@@ -616,41 +646,6 @@ textarea {
 .onboarding > .quiet {
   justify-self: start;
   margin-left: -10px;
-}
-
-.progress-label {
-  margin-bottom: -14px;
-  color: var(--muted);
-  font-size: 0.875rem;
-}
-
-.onboarding form .row > label {
-  flex: 1;
-  min-width: 110px;
-}
-
-.seed {
-  counter-reset: group;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
-  gap: 6px;
-}
-
-.seed li {
-  counter-increment: group;
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 7px 10px;
-  border-radius: 3px;
-  background: var(--desk);
-}
-
-.seed li::before {
-  content: counter(group);
-  min-width: 1.3em;
-  color: var(--muted);
-  font-size: 0.75rem;
 }
 
 .seed-text {

@@ -4,6 +4,7 @@ import { messageOf } from "../errors";
 import { PRODUCT_NAME } from "../product";
 import { Problem } from "../ui/common";
 import { SealIcon } from "../ui/icons";
+import { PassphraseField } from "../ui/PassphraseField";
 import { hrefOf } from "../ui/route";
 import type { Access, AccessState } from "./access";
 import { Asker } from "./Asker";
@@ -77,12 +78,9 @@ function Unlock({ access }: { access: Access }) {
   return (
     <form onSubmit={(event) => void submit(event)} className="stack">
       <p>
-        Check the address bar first. Your passphrase belongs only on <strong>{window.location.host}</strong>, and the app that opened this window can replace it with another page.
+        Check the address bar first. Your password belongs only on <strong>{window.location.host}</strong>, and the app that opened this window can replace it with another page.
       </p>
-      <label>
-        Passphrase
-        <input type="password" autoComplete="current-password" autoFocus value={passphrase} onChange={({ target }) => setPassphrase(target.value)} />
-      </label>
+      <PassphraseField value={passphrase} onChange={setPassphrase} autoFocus />
       {problem && <Problem>{problem}</Problem>}
       <button type="submit" className="primary" disabled={isBusy || passphrase.length === 0}>
         {isBusy ? "Opening…" : "Open"}

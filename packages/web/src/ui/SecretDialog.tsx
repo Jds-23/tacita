@@ -2,6 +2,7 @@ import { type FormEvent, useState } from "react";
 import { messageOf } from "../errors";
 import { CopyButton, Problem } from "./common";
 import { Dialog } from "./Dialog";
+import { PassphraseField } from "./PassphraseField";
 
 interface SecretDialogProps {
   readonly title: string;
@@ -34,10 +35,7 @@ export function SecretDialog({ title, warning, action, reveal, onClose }: Secret
         </div>
       ) : (
         <form onSubmit={(event) => void submit(event)} className="stack">
-          <label>
-            Passphrase
-            <input type="password" autoComplete="current-password" value={passphrase} onChange={({ target }) => setPassphrase(target.value)} />
-          </label>
+          <PassphraseField value={passphrase} onChange={setPassphrase} />
           {problem && <Problem>{problem}</Problem>}
           <button type="submit" className="primary" disabled={!passphrase}>
             {action}

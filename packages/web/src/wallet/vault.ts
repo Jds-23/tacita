@@ -18,7 +18,7 @@ export interface Vault extends Sealed {
 
 export class WrongPassphrase extends Error {
   constructor() {
-    super("This passphrase does not open the wallet.");
+    super("This password does not open the wallet.");
   }
 }
 

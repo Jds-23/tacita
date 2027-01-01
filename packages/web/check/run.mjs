@@ -172,9 +172,10 @@ async function checkProduction(browser, { extension }) {
   const url = `http://127.0.0.1:${server.address().port}/`;
   const alice = await productionPage(browser, url, { fixture, extension });
   await checkAccessibility(alice, "landing");
-  const seed = await flows.createWallet(alice);
+  await flows.createWallet(alice);
+  const seed = await flows.readSeed(alice);
   assert.equal(await alice.locator(".fixture-banner").count(), 0);
-  report("wallet created with a checked backup, history matches the root on chain");
+  report("wallet created with a one-character password, history matches the root on chain");
 
   await flows.deposit(alice, "100");
   assert.equal(await flows.balance(alice, "XLM"), 100);
@@ -192,7 +193,8 @@ async function checkProduction(browser, { extension }) {
   report(`private swap, ${/[\d.]+ kB, made here in \d+ ms/.exec(swapText)[0]}, accepted by the real verifier code`);
 
   const bob = await productionPage(browser, url, { fixture });
-  const bobSeed = await flows.createWallet(bob);
+  await flows.createWallet(bob);
+  const bobSeed = await flows.readSeed(bob);
   assert.notEqual(bobSeed, seed);
   await flows.publicSource(bob);
   await flows.varialButton(bob).click();
@@ -281,7 +283,8 @@ async function checkAccounts(browser) {
   const server = await serveDistribution();
   const url = `http://127.0.0.1:${server.address().port}/`;
   const page = await productionPage(browser, url, { fixture });
-  const seed = await flows.createWallet(page);
+  await flows.createWallet(page);
+  const seed = await flows.readSeed(page);
   await flows.useFaucet(page);
   const account = await flows.newAccount(page);
   assert.match(account, /^G[A-Z2-7]{55}$/);
@@ -315,10 +318,10 @@ async function checkAccounts(browser) {
   await flows.openAccount(page, account);
   await page.getByRole("button", { name: "Export key" }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByLabel("Passphrase").fill("wrong");
+  await dialog.getByLabel("Password", { exact: true }).fill("wrong");
   await dialog.getByRole("button", { name: "Show key" }).click();
-  await dialog.getByText("This passphrase does not open the wallet.").waitFor();
-  await dialog.getByLabel("Passphrase").fill(flows.PASSPHRASE);
+  await dialog.getByText("This password does not open the wallet.").waitFor();
+  await dialog.getByLabel("Password", { exact: true }).fill(flows.PASSPHRASE);
   await dialog.getByRole("button", { name: "Show key" }).click();
   const secret = await dialog.locator(".seed-text").textContent();
   assert.equal(Keypair.fromSecret(secret).publicKey(), account);
@@ -513,11 +516,11 @@ async function checkKeyExport(page, address) {
   await page.getByRole("button", { name: "Export key", exact: true }).click();
   const dialog = page.getByRole("dialog");
   assert.ok(await dialog.getByRole("button", { name: "Show key" }).isDisabled());
-  await dialog.getByLabel("Passphrase").fill("wrong");
+  await dialog.getByLabel("Password", { exact: true }).fill("wrong");
   await dialog.getByRole("button", { name: "Show key" }).click();
-  await dialog.getByText("This passphrase does not open the wallet.").waitFor();
+  await dialog.getByText("This password does not open the wallet.").waitFor();
   assert.equal(await dialog.locator(".seed-text").count(), 0);
-  await dialog.getByLabel("Passphrase").fill(flows.PASSPHRASE);
+  await dialog.getByLabel("Password", { exact: true }).fill(flows.PASSPHRASE);
   await dialog.getByRole("button", { name: "Show key" }).click();
   assert.equal(Keypair.fromSecret(await dialog.locator(".seed-text").textContent()).publicKey(), address);
   await dialog.getByRole("button", { name: "Close" }).click();
@@ -530,7 +533,8 @@ async function checkPublicAccount(browser, { extension }) {
   const url = `http://127.0.0.1:${server.address().port}/`;
   const stellar = fixture.servers();
   const page = await productionPage(browser, url, { fixture, stellar, extension: `(${COUNT_VARIAL_REQUESTS})();${extension}` });
-  const seed = await flows.createWallet(page);
+  await flows.createWallet(page);
+  const seed = await flows.readSeed(page);
   await flows.useFaucet(page);
   const address = await flows.publicAddress(page);
   assert.match(address, /^G[A-Z2-7]{55}$/);
@@ -858,8 +862,16 @@ async function checkFixtureMode(browser) {
   await inspect(page, "restore");
   await page.getByRole("button", { name: "Cancel" }).click();
   await page.getByRole("button", { name: "Create a wallet" }).click();
-  await page.locator(".seed").waitFor();
-  await inspect(page, "backup");
+  const password = page.getByLabel("Password", { exact: true });
+  assert.ok(await page.getByRole("button", { name: "Create wallet" }).isDisabled());
+  await password.fill("1");
+  assert.equal(await password.getAttribute("type"), "password");
+  await page.getByRole("button", { name: "Show characters" }).click();
+  assert.equal(await password.getAttribute("type"), "text");
+  await inspect(page, "create");
+  await page.getByRole("button", { name: "Hide characters" }).click();
+  assert.equal(await password.getAttribute("type"), "password");
+  report("the password field shows and hides what was typed");
   await page.getByRole("button", { name: "Cancel" }).click();
   await flows.createWallet(page);
   await flows.faucetButton(page).waitFor();

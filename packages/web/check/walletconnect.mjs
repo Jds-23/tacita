@@ -252,7 +252,7 @@ export async function checkWalletConnect({ context, wallet: page, deployment, ch
   const pending = request();
   await heading(page, "Sign a transaction");
   await page.getByRole("button", { name: "Lock", exact: true }).click();
-  await page.getByLabel("Passphrase").waitFor();
+  await page.getByLabel("Password", { exact: true }).waitFor();
   await isEnded;
   assert.equal(await decision(page).count(), 0);
   await Promise.race([pending.then(({ value: late }) => assert.equal(late, undefined)), page.waitForTimeout(SETTLE_PAUSE)]);

@@ -1,26 +1,28 @@
 import assert from "node:assert/strict";
 
-export const PASSPHRASE = "correct horse battery";
+export const PASSPHRASE = "1";
 const SETTLE_TIMEOUT = 30_000;
 const REVIEW_BUTTON = /^Review( swap| private payment| public payment)?$/;
 
 export async function createWallet(page) {
   await page.getByRole("button", { name: "Create a wallet" }).click();
-  await page.locator(".seed").waitFor();
-  const groups = await page.locator(".seed code").allTextContents();
-  await page.getByRole("button", { name: "I have a backup" }).click();
-  for (const label of await page.locator("form .row label").all()) {
-    const position = Number(/Group (\d+)/.exec(await label.textContent())[1]) - 1;
-    await label.locator("input").fill(groups[position]);
-  }
-  await page.getByRole("button", { name: "Check backup" }).click();
   await choosePassphrase(page, "Create wallet");
-  return groups.join("");
+}
+
+export async function readSeed(page) {
+  await pick(page, "Settings");
+  await page.getByRole("button", { name: "Show seed" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Password", { exact: true }).fill(PASSPHRASE);
+  await dialog.getByRole("button", { name: "Show seed" }).click();
+  const seed = await dialog.locator(".seed-text").textContent();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await overview(page);
+  return seed;
 }
 
 async function choosePassphrase(page, action) {
-  await page.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
-  await page.getByLabel("Repeat passphrase").fill(PASSPHRASE);
+  await page.getByLabel("Password", { exact: true }).fill(PASSPHRASE);
   await page.getByRole("button", { name: action }).click();
   await synced(page);
 }
@@ -34,7 +36,7 @@ export async function restoreWallet(page, seed) {
 export const synced = (page) => page.locator('.sync[data-state="current"]').waitFor({ timeout: SETTLE_TIMEOUT });
 
 export async function unlock(page) {
-  await page.getByLabel("Passphrase").fill(PASSPHRASE);
+  await page.getByLabel("Password", { exact: true }).fill(PASSPHRASE);
   await page.getByRole("button", { name: "Open", exact: true }).click();
   await synced(page);
 }

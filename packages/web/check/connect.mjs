@@ -166,10 +166,10 @@ export async function checkConnect({ context, wallet, url, directory, deployment
   await popup.getByRole("heading", { name: "Open your wallet" }).waitFor();
   assert.equal(await popup.locator("[data-origin]").textContent(), origin);
   await checkAccessibility(popup, "connect unlock");
-  await popup.getByLabel("Passphrase").fill("wrong");
+  await popup.getByLabel("Password", { exact: true }).fill("wrong");
   await popup.getByRole("button", { name: "Open", exact: true }).click();
-  await popup.getByText("This passphrase does not open the wallet.").waitFor();
-  await popup.getByLabel("Passphrase").fill(flows.PASSPHRASE);
+  await popup.getByText("This password does not open the wallet.").waitFor();
+  await popup.getByLabel("Password", { exact: true }).fill(flows.PASSPHRASE);
   await popup.getByRole("button", { name: "Open", exact: true }).click();
   await popup.locator(`[data-account="${first}"]`).click();
   assert.equal(await popup.locator(".account-balance").count(), 0);
