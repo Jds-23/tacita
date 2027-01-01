@@ -1,6 +1,6 @@
 # Tacita
 
-**Private token swaps on Stellar testnet.** You trade on a public exchange, and the public record does not say who traded.
+**Swap, send and use Stellar apps without showing it was you. Live on Stellar testnet.** You trade on a public exchange, and the public record does not say who traded.
 
 **Try it: [tacita.joydeeeep.com](https://tacita.joydeeeep.com).** Create a wallet, press **Get 100 test XLM** and swap. You need no extension, account or money.
 
@@ -8,6 +8,7 @@
 
 - **The problem.** On a public ledger, one trade from your account shows everyone your balance, your history and your next move.
 - **What this does.** You put tokens into a shared pool once. After that, the pool trades for you. Observers see that *someone* in the pool traded, and at what price.
+- **Use other apps.** Paste a WalletConnect link and choose an amount. Tacita creates a new account, funds it from your private balance and connects it. We [tested this with Blend](docs/connect.md#connect-with-walletconnect).
 - **How it is checked.** Your own device makes a proof that you own the money. A Stellar contract checks the proof, trades on Soroswap and stores what you bought as a new private balance, all in one transaction.
 - **What is different.** The proofs are built from hash functions. They use no elliptic curve and need no trusted setup.
 
@@ -27,10 +28,13 @@ It is not for someone who must hide the size of a trade. The size is public.
 | **Swap** | Both tokens, the amount sold, the amount bought, the lowest price accepted, the fee, the time, the account that submitted it | **Who traded**, which deposit paid for it, the change left over, who owns the bought tokens |
 | Private transfer | That a transfer happened, the time, the account that submitted it | Sender, receiver, token and amount |
 | Withdrawal | The receiving account, the token, the amount, the fee, the time | Which deposit or swap the money came from |
+| Using an app | The new account, that the pool funded it, the amount, and everything it does afterwards | Whose private balance paid for it |
+
+The web app calls a deposit **Shield** and a withdrawal **Unshield**.
 
 Three things can still give you away:
 
-- **Matching amounts.** If you deposit an unusual amount and then swap exactly that amount, the two are easy to link.
+- **Matching amounts or timing.** If you deposit an unusual amount and then swap exactly that amount, the two are easy to link. The same goes for funding an app account and using it right away.
 - **A small pool.** You hide among the other people who hold the same token in the pool. This testnet pool has almost no users, so it shows the mechanism, not real anonymity.
 - **Submitting it yourself.** The account that sends the transaction is public. A relayer, a service that submits for you, fixes that, but it can see your internet address.
 
@@ -134,7 +138,8 @@ Most of each fee is storage rent, which changes with network conditions. The fir
 | Prover, native and browser | Working. The browser check makes proofs in Chrome and the compiled verifier accepts them in a local contract host |
 | Command-line wallet | Working. It has swapped on testnet through the relayer |
 | Relayer, indexer and faucet | Working on testnet, [hosted on one server](docs/hosting.md) and run locally by `scripts/demo` |
-| Web app | Working on testnet: faucet, swap, private transfer and withdrawal |
+| Web app | Working on testnet: faucet, swap, private transfer, withdrawal, a built-in public account, and disposable accounts for other apps |
+| App connections | Working on testnet with Blend over WalletConnect: supply and withdraw. Tried in Chrome only |
 
 **Test stand-in.** `contracts/stub-verifier` accepts fake proofs and exists only for local checks. The deployment script refuses to deploy it.
 
@@ -211,7 +216,7 @@ We last ran this on 25 December 2026, for the deployment above.
 | `scripts/check-web` | Runs the web app in a browser with real proofs, including server outages |
 | `scripts/check` | Runs all of them |
 
-`scripts/check-client` also needs `wasm-bindgen` 0.2.130 on your `PATH`: `cargo install --locked --version 0.2.130 wasm-bindgen-cli`. There are no unit tests; these scripts are the tests. All five suites last passed together on 25 December 2026.
+`scripts/check-client` also needs `wasm-bindgen` 0.2.130 on your `PATH`: `cargo install --locked --version 0.2.130 wasm-bindgen-cli`. There are no unit tests; these scripts are the tests. We last ran all five on 30 December 2026, and every check passed.
 
 ## Limits
 
@@ -220,7 +225,7 @@ We last ran this on 25 December 2026, for the deployment above.
 - A receiver knows what they were paid. Anyone who gets your viewing key sees everything, but cannot spend.
 
 **Security**
-- **No audit.** Reviews were done by AI agents. The relayer, indexer, faucet and web app have had no separate security review.
+- **No audit.** Reviews were done by AI agents. In the web app, AI agents reviewed the app connections and the signing of the built-in public account. The relayer, indexer, faucet and the rest of the web app have had no separate security review.
 - The reviews found no way to steal from the pool. They did find problems in the wallet. These are fixed, and `scripts/check-client` now covers them:
   - A dishonest relayer could refuse a payment, keep it, and submit it after you had paid again. Now at most one attempt can land.
   - The command-line wallet believed a relayer that said a payment had gone through. Now it waits for the pool's own events.
@@ -266,7 +271,7 @@ None of these steps is built into Tacita yet. Each needs a security review first
 
 ## What is new, and what is not
 
-To our knowledge, this is the first private swap on Stellar whose pool proofs use no elliptic curve. We checked public sources on 27 December 2026. Hackathon entries that are not public could not be checked.
+To our knowledge, this is the first private swap on Stellar whose pool proofs use no elliptic curve. We checked public sources again on 1 January 2027. Hackathon entries that are not public could not be checked.
 
 Private pools, private swaps and hash-based proofs on Stellar all existed before. What we did not find is the combination:
 
@@ -275,6 +280,10 @@ Private pools, private swaps and hash-based proofs on Stellar all existed before
 | [Gloam on Stellar](https://github.com/gloamlabs/gloam-stellar) | **A post-quantum private payment pool on Stellar testnet, before ours.** It also hides amounts, and one proof can pay 25 people. A private payment takes two transactions | A swap on Stellar. Its docs say [private swaps are live](https://www.gloam.trade/docs/private-swaps) on six other networks, including Base and Ethereum |
 | [Wisp](https://docs-wisp.veru.fi) | Private swaps on Soroswap, in two transactions, plus vaults and lending, on Stellar testnet | Proofs without elliptic curves |
 | [ZKELLA](https://github.com/ZKELLA-org/zkella), [Noni](https://github.com/shalizius/noni), [ozky](https://github.com/xavio2495/ozky) | Private swaps on Stellar | Proofs without elliptic curves |
+| [Syzy Shielded](https://github.com/Syzy-Space/stellar-zk) | Private swaps into prediction market tokens, on Stellar testnet | Proofs without elliptic curves |
+| [KEM Swap](https://kemswap.finance) | **Private swaps with hash-based proofs**, on an EVM chain | Stellar |
+| [ZKfreighter](https://github.com/Blockchain-Oracle/zk-freighter) | A private wallet for XLM and USDC on Stellar testnet and mainnet, with phone apps, a bridge and receipts for auditors | A private swap, connections to other apps, or a main pool without elliptic curves |
+| [Stillmine](https://github.com/Blockchain-Oracle/stillmine) | Post-quantum signatures for ordinary Stellar addresses, with swaps, loans and app connections | Privacy: its README says every payment is public |
 | [Vineland](https://github.com/Galmanus/vineland-sdk) | Hash-based proofs checked on Stellar, to show group membership without naming the member | A pool that holds and swaps tokens |
 | [SPP compliance layer](https://github.com/Galmanus/spp-compliance-layer) | A hash-based proof checked on Stellar, about the history of another private pool | A pool or a swap of its own |
 | [Setu](https://github.com/Flamki/setu-stellar-zk) | Private payments on Stellar with receipts an auditor can check | A swap, or proofs without elliptic curves |
